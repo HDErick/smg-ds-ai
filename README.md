@@ -1,79 +1,142 @@
-# SMG GBA
+# SMG DS
 
-Release of my GBA SMG Project. It uses the engine from Joshua Barettos https://github.com/zesterer as a base and adds a lot of new features. It also implements code from the Galaxy Decomp https://github.com/SMGCommunity/Petari 
+A native **Nintendo DS** port of [smg-gba](https://github.com/TobiasFriedly/smg-gba), the GBA version of Super Mario Galaxy.
+It targets a **regular DS** (4 MB of memory), not only the DSi.
 
-This project contains only code. It contains no assets. Every model, animation, texture, sound, piece of music and line of text is constructed on your computer from your own copy of SMG while the game is built.
+The game code is the one from smg-gba. This fork replaces its software renderer with the 3D hardware of the DS and adds:
 
-You need:
+- 256x192 picture, 2D hardware for skies, fades and the HUD
+- more detailed Mario (also as Bee, Fire, Ice and Cosmic Mario), pipes, objects and enemies, and a longer draw distance
+- the stylus as star pointer, and the pause menu on the lower screen
+- music and sound effects on the DS sound hardware
+
+**This project contains only code. It contains no assets.** Every model, texture, sound and line of text is made on your computer
+from your own copy of the game during the build. No ROM is offered here: please don't ask for one, and don't share the `.nds` you build,
+because it contains data from the game.
+
+The DS port was written with an AI assistant (Claude), hence the name.
+
+## Status
+
+- Every level loads and runs in **melonDS 1.1 in DS mode**. It has **not been tried on a real DS yet**.
+- Not every level and boss has been played through.
+- Details, known problems and test options: [ds/ROADMAP.md](ds/ROADMAP.md)
+
+## What you need
 
 - YOUR OWN PERSONAL legal dump of **SMG (USA)** as an `.iso` file
+- about 8 GB of free space: 4.7 GB for the dump, 1 GB for the build, the rest for the tools
+- [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the packages `gba-dev` and `nds-dev`
+  (the DS version is built from the finished GBA version, so both are needed)
+- `git`, `make`, `python3` and a C compiler for your own computer. No extra Python packages are needed
 
-## macOS
+Tested with devkitARM gcc 16.1.0, libnds 2.0.2, calico 1.2.0 and Python 3 on Windows 11 (second way below).
+Older devkitPro versions without calico don't work.
 
-1. Open **Terminal**
-2. Install Apple's developer tools:
+## 1. Install the tools
 
-       xcode-select --install
+### Windows, with WSL
 
-Click **Install** on the opened window
-
-3. Install devkitPro:
-   - Download `devkitpro-pacman-installer.pkg` from https://github.com/devkitPro/pacman/releases/latest and open it. If macOS blocks it, go to **System Settings > Privacy & Security** and click **Open Anyway**.
-   - Then run this command with sudo access:
-
-         sudo dkp-pacman -S gba-dev
-
-4. Open a new terminal to build following the steps below. 
-
-## Windows
-
-We use WSL.
-
-1. Open **Windows PowerShell** and choose **Run as administrator**. Run:
+1. Open **Windows PowerShell** with **Run as administrator** and run:
 
        wsl --install -d Ubuntu
 
-   When it says the changes take effect after a reboot, restart your PC. After the restart, open **Windows PowerShell** as administrator again and run the same command again. Now it should dowload Ubuntu and starts it in that window. Create a default Unix user account (with a password for sudo later).
+   Restart the PC if it asks for that, run the command again, and choose a user name and password.
+2. Follow the Linux steps below in the Ubuntu window.
 
-2. In Ubuntu install the tools:
+### Windows, without WSL
 
-       sudo apt update
-       sudo apt install -y build-essential python3 curl wget
+1. Install devkitPro with its [Windows installer](https://github.com/devkitPro/installer/releases/latest). Choose GBA and NDS development.
+2. Open **MSYS2** from the devkitPro folder of the start menu (`C:\devkitPro\msys2\msys2_shell.bat`) and run:
 
-3. Install devkitPro:
+       pacman -Syu
+       pacman -S --needed gba-dev nds-dev gcc make python git
 
-       curl -fsSLO -A "dkp apt" https://apt.devkitpro.org/install-devkitpro-pacman
-       chmod +x install-devkitpro-pacman
-       sudo ./install-devkitpro-pacman
-       sudo dkp-pacman -S gba-dev
+   If the window asks to be closed after the first command, open it again and repeat both.
+3. Do everything below in this MSYS2 window. Drive `F:` is `/f` there.
 
-4. Close the Ubuntu window and open it again
+### Linux (Ubuntu or Debian)
 
-5. Copy this project folder and your `.iso` into Ubuntu: in Windows Explorer, open `\\wsl$\Ubuntu\home\<your user name>` and copy them there. Maybe don't build from the `C:` drive: it works, but it's a bit slower...
+    sudo apt update
+    sudo apt install -y build-essential python3 curl wget git
+    curl -fsSLO -A "dkp apt" https://apt.devkitpro.org/install-devkitpro-pacman
+    chmod +x install-devkitpro-pacman
+    sudo ./install-devkitpro-pacman
+    sudo dkp-pacman -S gba-dev nds-dev
 
-Then build with the building steps below ! :)) 
+Then open a new terminal.
 
-## Linux (Ubuntu or Debian)
+### macOS
 
-So actually like windows but easier: do steps 2 to 4 of the Windows section in a normal terminal.
+    xcode-select --install
 
-## Building
+Install `devkitpro-pacman-installer.pkg` from https://github.com/devkitPro/pacman/releases/latest, then:
 
-1. Put your game dump into the project folder and rename it`baserom_us.iso`. Windows Explorer hides file extensions, so rename it to just `baserom_us` there (otherwise it becomes `baserom_us.iso.iso`). Or, in Ubuntu: `mv "<your dump>.iso" galaxy-gba/baserom_us.iso`.
-2. In terminal go into the project folder. Type `cd ` drag the project folder into the terminal window and press Enter. On Windows/Ubuntu, if you copied the folder into your home folder as in step 5, type `cd galaxy-gba` instead, using your folder's name.
-3. Start the build:
+    sudo dkp-pacman -S gba-dev nds-dev
 
-       make
+The Linux, WSL and macOS ways use the same scripts, but the DS build has not been tried there yet.
 
-The first build takes a few minutes. It downloads the disc tool `nodtool` and unpacks your disc, checks that every file it needs matches the original game. Also it constructs assets.
+## 2. Build for the DS
 
-## Come here for help
+1. Get the code:
 
-- **`WSL2 is unable to start since virtualization is not enabled on this machine`** (Windows): turn on virtualization (Intel VT-x / AMD-V / SVM) in your PC's BIOS/UEFI settings, then run `wsl --install -d Ubuntu` again.
-- **`curl: (22) The requested URL returned error: 403`** in the devkitPro step: the devkitPro server blocks plain `curl`. Copy the command exactly as written above, including `-A "dkp apt"`.
-- **`arm-none-eabi-gcc: No such file or directory`**: the GBA compiler isn't installed. Repeat the devkitPro step, then open a new terminal window.
+       git clone https://github.com/HDErick/smg-ds-ai.git
+       cd smg-ds-ai
 
+2. Put your dump into this folder and name it `baserom_us.iso`.
+   Windows Explorer hides file extensions: name it just `baserom_us` there.
+   If the dump is somewhere else, add `ISO=/path/to/your.iso` to the next command instead.
+3. Build:
 
+       make ds
 
+   With `make -j4 ds` some steps run at the same time.
 
-Hope it all works:)) 
+The result is **`ds/smg-ds.nds`** (about 39 MB). The first build takes about 15 minutes: it downloads the disc tool `nodtool`,
+unpacks and checks your disc, builds the GBA version, and converts everything for the DS. Later builds only repeat what changed.
+
+`make` alone builds the GBA version (`build/galaxy.gba`); see [README-GBA.md](README-GBA.md). `make clean` removes everything that was built.
+
+## 3. Play
+
+Open `ds/smg-ds.nds` in [melonDS](https://melonds.kuribo64.net) in **DS** mode, or copy it to a flashcart (not tried yet).
+
+Saving needs an SD card: on a flashcart it is there, in melonDS turn on **Config > Emu settings > DLDI > Enable DLDI**.
+Without one the game runs, but the lower screen says that nothing is saved.
+
+| Control | Action |
+|---|---|
+| D-pad | Move |
+| A | Jump, talk |
+| B | Spin |
+| R | Crouch |
+| L + D-pad | Camera |
+| Stylus | Star pointer: collects star bits; hold it on a Pull Star to fly there |
+| Stylus + L | Shoot star bits |
+| START | Menu |
+
+## When something goes wrong
+
+- **`... is missing: install devkitPro's nds-dev packages`**: repeat the devkitPro step, then open a new terminal.
+  If devkitPro is not in `/opt/devkitpro`, add `DEVKITPRO=/your/folder` to the `make` command.
+- **`arm-none-eabi-gcc: No such file or directory`**: the same.
+- **`curl: (22) The requested URL returned error: 403`**: copy the `curl` command exactly, including `-A "dkp apt"`.
+- **The disc check fails**: only the USA version works, as a plain `.iso`.
+- More help for WSL and the GBA part: [README-GBA.md](README-GBA.md)
+
+## How the DS version is put together
+
+- `src/`, `tools/`, `asset_construction/`: the GBA version, unchanged except for one fix in `tools/asset_compiler/main.c`
+- `ds/build.sh`: copies `src/`, lays `ds/source/game/` over it, applies the small edits in `ds/tools/patch_game.py`, compiles and packs the `.nds`
+- `ds/source/ds/`: the DS side: 3D and 2D drawing, sound, saving, and cartridge data loaded on demand
+- `ds/tools/convert.py`: levels to DS display lists and textures
+- `ds/tools/hires.py`, `ds/tools/objects.py`: the more detailed characters, objects and enemies, from your disc
+
+## Credits
+
+- [TobiasFriedly](https://github.com/TobiasFriedly/smg-gba): smg-gba, the game this port is built on
+- [Joshua Barretto](https://github.com/zesterer): the engine smg-gba started from
+- [Petari](https://github.com/SMGCommunity/Petari): the Super Mario Galaxy decompilation
+- [devkitPro](https://devkitpro.org): compiler, libnds and calico
+
+This is a fan project. It is not made, supported or approved by Nintendo.

@@ -84,10 +84,13 @@ $(BUILD)/galaxy.gba: $(BUILD)/game.elf
 	$(GBAFIX) $@ -tGALAXYADV -cGLXY >/dev/null
 	@echo "Built $@ ($$(wc -c < $@ | tr -d ' ') bytes)"
 
+ds: $(BUILD)/galaxy.gba
+	DEVKITPRO=$(DEVKITPRO) bash ds/build.sh
+
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) ds/build ds/nitrofs ds/*.nds
 
 distclean: clean
 	rm -rf .tools
 
-.PHONY: all clean distclean
+.PHONY: all ds clean distclean

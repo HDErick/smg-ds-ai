@@ -3,3 +3,8 @@ build/
 baserom_us.iso
 __pycache__/
 .DS_Store
+ds/nitrofs/
+*.iso
+*.gba
+*.nds
+*.sav

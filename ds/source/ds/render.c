@@ -1,0 +1,693 @@
+// Drawing with the DS geometry engine.
+// Units: world coordinates are divided by 2^shift (the level's point shift); 256 of those are 1.0 for the hardware.
+// Level vertices go out unchanged and the matrix scales them by 16.
+#include <nds.h>
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ds.h"
+
+typedef struct { s32 x, y, z; } vec;
+typedef struct { s16 min[3], max[3]; u16 skip, leaf; } Chunk;
+typedef struct {
+    char magic[4];
+    struct { u32 chunks, leaves, segments, lists; } part[2];     // near, far
+    u32 palettes, texels;
+    u32 shift[2], chunk_n[2], palette_bytes, texel_bytes;
+    s16 scroll[4][2];
+} Level;
+typedef struct { u32 first; u16 words; u8 missions, kind; } Segment;   // kind: scroll number + 1, SEG_GLASS
+#define SEG_SCROLL 7
+#define SEG_GLASS 0x80
+
+#define LEAF_NONE 0xFFFF
+#define BUCKETS 256
+#define MAX_DRAWN 3072
+
+// cut: least distance of full detail, 1.0 = 1024; gx_tune extends it while the hardware keeps up
+// water: opacity of moving surfaces, 31 = solid
+#define CUT_MOST 14000
+static const struct { const char* name; s16 cut; u8 water; } stages[] = {
+    {"observatory", 3500, 31}, {"honeyhive", 3500, 24}, {"goodegg", 3500, 31}, {"honeyhive_tower", 3500, 24},
+    {"beachbowl", 2000, 20}, {"freezeflame", 3500, 31}, {"buoybase", 3500, 31}, {"deepdark", 2000, 31},
+    {"gustygarden", 3500, 31}, {"astrodome", 3500, 31}, {NULL, 0, 0}};
+
+static u8* g_file;
+static const Level* g_level;
+static s32 g_cut, g_cut_least, g_reach = 256;   // g_reach: how far objects are drawn, of 256
+static s32 g_fine = 256;                 // how far their rounder versions are used, of 256
+#ifndef REACH_LEAST
+#define REACH_LEAST 156          // 3200 units, the original range
+#endif
+static u8 g_water;
+static s32 g_tan_x, g_tan_y;             // half field of view, 10-bit fraction
+static s32 g_scroll[4][2];               // in 1/16 texel
+static vec g_eye, g_right, g_up, g_front;
+static int g_shift;
+static u16 g_bucket[BUCKETS];
+static struct { const u32* list; u16 words, next; u8 kind, far; } g_drawn[MAX_DRAWN];
+static int g_drawn_n;
+static u8 g_leaf_bucket[8192];
+
+static vec unit(vec a) { s32 v[3] = {a.x, a.y, a.z}; normalizef32(v); return (vec){v[0], v[1], v[2]}; }
+static s32 dot(vec a, vec b) { return (s32)(((s64)a.x * b.x + (s64)a.y * b.y + (s64)a.z * b.z) >> 12); }
+static vec cross(vec a, vec b) {
+    return (vec){mulf32(a.y, b.z) - mulf32(a.z, b.y), mulf32(a.z, b.x) - mulf32(a.x, b.z), mulf32(a.x, b.y) - mulf32(a.y, b.x)};
+}
+
+// fifo.s
+void fifo_words(const u32* from, u32 count);
+const u32* fifo_strips(const u32* corners, const void* points, u32 strips);
+void fifo_triangles(const void* corners, u32 triangles, const void* points);
+void sum_points(const u32* links, u32 count, const void* points, void* out);
+#define POINTS_MOST 480
+static DTCM_BSS u32 g_points[POINTS_MOST][2];     // of the figure being drawn: x | y << 16, z
+
+static void points_widen(const s16 (*from)[3], int n, u32 (*to)[2]) {
+    for (; n--; from++, to++) { (*to)[0] = (u16)(*from)[0] | (u32)(u16)(*from)[1] << 16; (*to)[1] = (u16)(*from)[2]; }
+}
+
+// --- character textures: 8 bits per texel with the game's own palette, cached in bank D ---------------------------------
+#define TEX_SLOTS 128
+#define TEX_AT 0x60000u           // bank D inside texture memory
+#define PALETTE_AT 0xFE00u        // the game palette, last 512 bytes of bank E
+#define STAGED 24
+#define RAMPS 16
+#define RAMPS_AT 0xF800u           // 32-colour palettes for flames, new every frame
+static u16 g_ramp[RAMPS][32] ALIGN(32);
+static int g_ramp_n;
+static u32 g_tex_of[TEX_SLOTS];
+static u32 g_tex_used[TEX_SLOTS];
+static u8 g_staged[STAGED][1024] ALIGN(32);
+static u8 g_staged_slot[STAGED];
+static int g_staged_n;
+static u32 g_frame = 16;
+
+// How a slot is filled from the cartridge
+enum { TEX_PLAIN, TEX_CUTOUT, TEX_GLOW, TEX_LIGHT };      // the low bits of the address: textures are word aligned
+static u8 g_dark[256];                         // palette entries that count as black
+static u16 g_glow_size[2];
+
+static void texture_fill(u8* to, u32 key) {
+    const u8* from = (const u8*)(key & ~3u);
+    if ((key & 3) < TEX_GLOW) {
+        rom_read(to, from, 1024);
+        if ((key & 3) == TEX_CUTOUT) for (int i = 0; i < 1024; i++) if (g_dark[to[i]]) to[i] = 0;
+        return;
+    }
+    static u8 row[64 * 4];                     // RGBA to 5 bits of brightness and 3 of opacity
+    int w = g_glow_size[0], h = g_glow_size[1];
+    for (int y = 0; y < 32; y++) {
+        rom_read(row, from + y * h / 32 * w * 4, w * 4);
+        for (int x = 0; x < 32; x++) { 
+            const u8* p = row + x * w / 32 * 4;
+            int opacity = (key & 3) == TEX_LIGHT ? p[0] * p[3] / 255 - 16 : p[3];
+            *to++ = p[0] >> 3 | (opacity + 16 > 255 ? 255 : opacity + 16) >> 5 << 5;
+        }
+    }
+}
+
+#define SLOT_FORMAT(slot, holes) ((TEX_AT + (slot) * 1024) >> 3 | 3 << 16 | 2 << 20 | 2 << 23 | 4 << 26 | (u32)(holes) << 29)
+static int texture_slot(u32 address) {
+    int oldest = 0;
+    static int hint;
+    if (g_tex_of[hint] == address) { g_tex_used[hint] = g_frame; return hint; }
+    for (int i = 0; i < TEX_SLOTS; i++) {
+        if (g_tex_of[i] == address) { hint = i; g_tex_used[i] = g_frame; return i; }
+        if (g_tex_used[i] < g_tex_used[oldest]) oldest = i;
+    }
+    if (g_staged_n == STAGED || g_tex_used[oldest] + 2 > g_frame) return -1;   // next frame, then
+    texture_fill(g_staged[g_staged_n], address);
+    g_staged_slot[g_staged_n++] = oldest;
+    g_tex_of[oldest] = address; g_tex_used[oldest] = g_frame; hint = oldest;
+    return oldest;
+}
+
+void gx_vblank(void) {
+    REG_MASTER_BRIGHT = 0;
+    if (g_staged_n) {
+        DC_FlushRange(g_staged, g_staged_n * 1024);
+        vramSetBankD(VRAM_D_LCD);
+        for (int i = 0; i < g_staged_n; i++) dmaCopyWords(3, g_staged[i], (u8*)VRAM_D + g_staged_slot[i] * 1024, 1024);
+        vramSetBankD(VRAM_D_TEXTURE_SLOT3);
+        g_staged_n = 0;
+    }
+    if (g_ramp_n) {
+        DC_FlushRange(g_ramp, sizeof g_ramp);
+        vramSetBankE(VRAM_E_LCD);
+        dmaCopyWords(3, g_ramp, (u8*)VRAM_E + RAMPS_AT, g_ramp_n * 64);
+        vramSetBankE(VRAM_E_TEX_PALETTE);
+        g_ramp_n = 0;
+    }
+    g_frame++;
+}
+
+#define SOLID (POLY_ALPHA(31) | POLY_CULL_BACK | POLY_FOG)
+
+// --- character meshes: triangles sorted by texture, built once per model ----------------------------------------------
+typedef struct { u32 uv, point; } Corner;             // point * 8
+typedef struct { u32 texture; u16 alpha, count; } Group;
+typedef struct Mesh {
+    const void* key; struct Mesh* next; u32 used; u16 group_n, variant;
+    Group* groups;
+    Corner corners[];
+} Mesh;
+static Mesh* g_meshes;
+
+// Makes room by dropping the character meshes unused for longest
+void* gx_alloc(uint32_t bytes) {
+    for (;;) {
+        void* p = malloc(bytes);
+        if (p) return p;
+        Mesh **oldest = NULL;
+        for (Mesh** m = &g_meshes; *m; m = &(*m)->next) if ((*m)->used < g_frame && (!oldest || (*m)->used < (*oldest)->used)) oldest = m;
+        if (!oldest && rom_cache_shrink()) continue;
+        if (!oldest) return NULL;
+        Mesh* dead = *oldest; *oldest = dead->next; free(dead);
+    }
+}
+
+static const Mesh* mesh_get(const DsMesh* in) {
+    u32 variant = (in->only != NULL) | in->cutout << 1;
+    if (!rom_is(in->triangles))            // built by the game each frame: never reuse
+        for (Mesh** m = &g_meshes; *m; m = &(*m)->next)
+            if ((*m)->key == in->triangles) { Mesh* dead = *m; *m = dead->next; free(dead); break; }
+    for (Mesh** m = &g_meshes; *m; m = &(*m)->next)
+        if ((*m)->key == in->triangles && (*m)->variant == variant) {
+            Mesh* hit = *m;
+            *m = hit->next; hit->next = g_meshes; g_meshes = hit;   // most recent first
+            hit->used = g_frame;
+            return hit;
+        }
+    typedef struct { u16 v[9], texture, flags; } Triangle;
+    u32 n = in->triangle_count;
+    Triangle* t = gx_alloc(n * sizeof *t + in->texture_count * 8);
+    if (!t) return NULL;
+    if (in->only) {
+        static u16 keep[512];
+        u32 k = in->only_count < 512 ? in->only_count : 512;
+        rom_read(keep, in->only, k * 2);
+        for (u32 i = 0; i < n; i++) t[i].flags |= 0x8000;
+        while (k--) if (keep[k] < n) t[keep[k]].flags &= 0x7FFF;
+        for (u32 i = 0; i < n; i++) if (t[i].flags & 0x8000) t[i].texture = 0xFFFF;
+    }
+    u32* refs = (u32*)(((u32)(t + n) + 3) & ~3u);
+    rom_read(t, in->triangles, n * sizeof *t);
+    rom_read(refs, in->textures, in->texture_count * 8 - ((u32)refs - (u32)(t + n)));
+    Mesh* m = gx_alloc(sizeof *m + n * 3 * sizeof(Corner) + (in->texture_count * 2 + 1) * sizeof(Group));
+    if (!m) { free(t); return NULL; }
+    m->key = in->triangles; m->variant = variant; m->used = g_frame; m->group_n = 0;
+    m->groups = (Group*)(m->corners + n * 3);
+    Corner* c = m->corners;
+    for (u32 key = 0; key < in->texture_count * 2u; key++) {
+        u32 count = 0;
+        for (u32 i = 0; i < n; i++) {
+            if (t[i].texture != key >> 1 || (t[i].flags >> 3 & 1) != (key & 1)) continue;
+            for (int k = 0; k < 3; k++) *c++ = (Corner){t[i].v[k * 3 + 1] | (u32)t[i].v[k * 3 + 2] << 16, t[i].v[k * 3] * 8};
+            count++;
+        }
+        if (count) m->groups[m->group_n++] = (Group){refs[(key >> 1) * 2] | (in->cutout ? TEX_CUTOUT : TEX_PLAIN), (key & 1) | in->cutout, count};
+    }
+    free(t);
+    m->next = g_meshes; g_meshes = m;
+    return m;
+}
+
+void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], const int32_t o[3]) {
+    const Mesh* mesh = mesh_get(in);
+    if (!mesh) return;
+    points_widen(pose, in->point_count, g_points);
+    glPushMatrix();
+    int s = g_shift;
+    m4x3 t = {{m[0] >> s, m[3] >> s, m[6] >> s, m[1] >> s, m[4] >> s, m[7] >> s, m[2] >> s, m[5] >> s, m[8] >> s,
+               o[0] * 16 >> s, o[1] * 16 >> s, o[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    GFX_COLOR = in->alpha ? RGB15(24, 10, 31) : 0x7FFF;      // see-through: only Kamella's barrier, a purple glow
+    if (in->alpha) glPolyFmt(POLY_ALPHA(in->alpha) | POLY_CULL_BACK | POLY_ID(3) | POLY_FOG);
+    const Corner* c = mesh->corners;
+    for (u32 i = 0; i < mesh->group_n; i++) {
+        const Group* g = &mesh->groups[i];
+        int slot = texture_slot(g->texture);
+        if (slot >= 0) {
+            GFX_TEX_FORMAT = in->alpha ? 0 : SLOT_FORMAT(slot, g->alpha);
+            GFX_PAL_FORMAT = PALETTE_AT >> 4;
+            GFX_BEGIN = GL_TRIANGLES;
+            fifo_triangles(c, g->count, g_points);
+        }
+        c += g->count * 3;
+    }
+    if (in->alpha) glPolyFmt(SOLID);
+    glPopMatrix(1);
+}
+
+// --- detailed models made by tools/hires.py ----------------------------------------------------------------------------
+// Their points are fixed, or weighted sums of the points of the game's own model, which carry the animation.
+#define MODEL_TEXELS 0x10000u              // the end of bank B: level textures stay below it
+#define MODEL_TEXELS_AT (0x40000u - MODEL_TEXELS)
+#define MODEL_PALETTES_AT 0xF000u          // four palettes of 256 colours, below the flames'
+typedef struct { u32 texture[3]; u16 strips, pad; } ModelGroup;
+typedef struct { char magic[4]; u16 point_n, source_n, group_n, look_n; u32 points, groups, corners, texels, palettes, end; } Model;
+static const Model* g_models[GX_MODELS];
+static u16 g_model_texels[GX_MODELS], g_model_palettes[GX_MODELS];      // where each one's textures went: / 8, / 16
+
+void gx_models_load(void) {
+    static const char* const names[GX_MODELS] = {"mario", "mariobee", "ghostmario", "pipe"};
+    u32 texels_at = MODEL_TEXELS_AT, palettes_at = MODEL_PALETTES_AT;
+    for (int i = 0; i < GX_MODELS; i++) {
+        char path[64];
+        siprintf(path, "nitro:/models/%s.bin", names[i]);
+        FILE* f = fopen(path, "rb");
+        Model h;
+        if (!f || fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMHD", 4) || h.point_n > POINTS_MOST) ds_die("bad model file %s", path);
+        u32 texels = h.palettes - h.texels, palettes = h.end - h.palettes;
+        if (texels_at + texels > 0x40000 || palettes_at + palettes > RAMPS_AT) ds_die("model textures too large");
+        Model* m = malloc(h.texels);
+        void* pictures = malloc(texels + palettes + 4);
+        fseek(f, 0, SEEK_SET);
+        if (!m || !pictures || fread(m, 1, h.texels, f) != h.texels || fread(pictures, 1, texels + palettes, f) != texels + palettes) ds_die("short read in %s", path);
+        fclose(f);
+        if (texels) {
+            DC_FlushRange(pictures, texels + palettes);
+            vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
+            dmaCopyWords(3, pictures, (u8*)VRAM_A + texels_at, texels);
+            dmaCopyWords(3, (u8*)pictures + texels, (u8*)VRAM_E + palettes_at, palettes);
+            vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
+        }
+        free(pictures);
+        g_models[i] = m;
+        g_model_texels[i] = texels_at >> 3; g_model_palettes[i] = palettes_at >> 4;
+        texels_at += texels; palettes_at += palettes;
+    }
+}
+
+// Points of a detailed model, and the matrix that goes with them
+static const void* model_place(const void* points, int point_n, int source_n, const int16_t (*pose)[3], const int32_t m[9], const int32_t o[3]) {
+    int s = g_shift;
+    if (source_n) {
+        static u32 wide[256][2];
+        // the sums have 4 more fraction bits than the game's points; large figures have fewer, to stay within 16 bits
+        s32 most = 0;
+        for (int i = 0; i < source_n; i++) for (int k = 0; k < 3; k++) most |= pose[i][k] < 0 ? ~pose[i][k] : pose[i][k];
+        int less = 0;
+        while (most >> less >= 1536) less++;
+        if (!less) points_widen(pose, source_n, wide);
+        else for (int i = 0; i < source_n; i++) {
+            wide[i][0] = (u16)(pose[i][0] >> less) | (u32)(pose[i][1] >> less) << 16;
+            wide[i][1] = (u16)(pose[i][2] >> less);
+        }
+        sum_points(points, point_n, wide, g_points);
+        points = g_points;
+        s += 4 - less;
+    }
+    glPushMatrix();
+    m4x3 t = {{m[0] >> s, m[3] >> s, m[6] >> s, m[1] >> s, m[4] >> s, m[7] >> s, m[2] >> s, m[5] >> s, m[8] >> s,
+               o[0] * 16 >> g_shift, o[1] * 16 >> g_shift, o[2] * 16 >> g_shift}};
+    glMultMatrix4x3(&t);
+    return points;
+}
+
+void gx_model(int which, int look, uint32_t texture, const int16_t (*pose)[3], const int32_t m[9], const int32_t o[3]) {
+    const Model* h = g_models[which];
+    const u8* base = (const u8*)h;
+    const void* points = model_place(base + h->points, h->point_n, h->source_n, pose, m, o);
+    const ModelGroup* g = (const ModelGroup*)(base + h->groups);
+    const u32* c = (const u32*)(base + h->corners);
+    int slot = texture ? texture_slot(texture) : -1;
+    if (look >= h->look_n) look = 0;
+    GFX_PAL_FORMAT = slot >= 0 ? PALETTE_AT >> 4 : g_model_palettes[which] + (look == 2 ? 512 >> 4 : 0);
+    for (int i = 0; i < h->group_n; i++, g++) {
+        GFX_TEX_FORMAT = slot >= 0 ? SLOT_FORMAT(slot, 0) : g->texture[look] ? g->texture[look] + g_model_texels[which] : 0;
+        c = fifo_strips(c, points, g->strips);
+    }
+    glPopMatrix(1);
+}
+
+// --- rounder objects made by tools/objects.py, read from the cartridge when first seen and kept like the meshes ----------
+typedef struct { u32 bytes; u16 point_n, source_n, group_n, triangles; } Object;   // then points or links, groups, strips
+typedef struct { u16 texture, holes, strips, pad; } ObjectGroup;
+typedef struct { const void *figure; const Object* object; } ObjectEntry;
+extern const u32 object_table_n;
+extern const ObjectEntry object_table[];
+static u8 g_object_of[512];              // by figure address: 1 + place in the table
+#define OBJECT_HASH(p) ((u32)(p) * 2654435769u >> 23)
+
+static void objects_index(void) {
+    if (object_table_n > 254) ds_die("too many detailed objects");
+    for (u32 i = 0; i < object_table_n; i++) {
+        u32 k = OBJECT_HASH(object_table[i].figure);
+        while (g_object_of[k]) k = (k + 1) & 511;
+        g_object_of[k] = i + 1;
+    }
+}
+
+static const ObjectEntry* object_find(const void* figure) {
+    for (u32 k = OBJECT_HASH(figure); g_object_of[k]; k = (k + 1) & 511)
+        if (object_table[g_object_of[k] - 1].figure == figure) return &object_table[g_object_of[k] - 1];
+    return NULL;
+}
+
+bool gx_has_object(const void* figure) { return object_find(figure) != NULL; }
+
+static const Object* object_get(const Object* from) {
+    for (Mesh** m = &g_meshes; *m; m = &(*m)->next)
+        if ((*m)->key == from) {
+            Mesh* hit = *m;
+            *m = hit->next; hit->next = g_meshes; g_meshes = hit;
+            hit->used = g_frame;
+            return (const Object*)hit->corners;
+        }
+    Object h;
+    rom_read(&h, from, sizeof h);
+    if (h.point_n > POINTS_MOST || h.source_n > 256) return NULL;
+    Mesh* m = gx_alloc(sizeof *m + h.bytes);
+    if (!m) return NULL;
+    *m = (Mesh){.key = from, .next = g_meshes, .used = g_frame, .variant = 0xFFFF};
+    rom_read(m->corners, from, h.bytes);
+    g_meshes = m;
+    return (const Object*)m->corners;
+}
+
+bool gx_object(const void* figure, const void* textures, uint32_t texture_count, const int16_t (*pose)[3], bool own_pose, const int32_t m[9], const int32_t o[3]) {
+    const ObjectEntry* e = object_find(figure);
+    const Object* h = e ? object_get(e->object) : NULL;
+    if (!h || (!h->source_n && !own_pose)) return false;
+    const u8* at = (const u8*)(h + 1);
+    const ObjectGroup* g = (const ObjectGroup*)(at + h->point_n * (h->source_n ? 24 : 8));
+    const u32* c = (const u32*)(g + h->group_n);
+    const void* points = model_place(at, h->point_n, h->source_n, pose, m, o);
+    GFX_PAL_FORMAT = PALETTE_AT >> 4;
+    for (int i = 0; i < h->group_n; i++, g++) {
+        u32 texture;
+        rom_read(&texture, (const u8*)textures + g->texture * 8, 4);
+        int slot = g->texture < texture_count ? texture_slot(texture) : -1;
+        if (slot >= 0) {
+            GFX_TEX_FORMAT = SLOT_FORMAT(slot, g->holes);
+            c = fifo_strips(c, points, g->strips);
+        } else for (int k = 0; k < g->strips; k++) c += 1 + *c * 2;
+    }
+    glPopMatrix(1);
+    return true;
+}
+
+void gx_shadow(const int32_t p[4][3]) {
+    glPushMatrix();
+    int s = g_shift;
+    m4x3 t = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, p[0][0] * 16 >> s, p[0][1] * 16 >> s, p[0][2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    glPolyFmt(POLY_ALPHA(14) | POLY_CULL_NONE | POLY_ID(1) | POLY_FOG);
+    GFX_COLOR = 0; GFX_TEX_FORMAT = 0;
+    // an octagon: the corners of the square cut off
+    vec a = {(p[1][0] - p[0][0]) * 16 >> s, (p[1][1] - p[0][1]) * 16 >> s, (p[1][2] - p[0][2]) * 16 >> s};
+    vec b = {(p[3][0] - p[0][0]) * 16 >> s, (p[3][1] - p[0][1]) * 16 >> s, (p[3][2] - p[0][2]) * 16 >> s};
+    static const u8 ring[8][2] = {{75, 0}, {181, 0}, {255, 75}, {255, 181}, {181, 255}, {75, 255}, {0, 181}, {0, 75}};
+    static const u8 order[3][4] = {{0, 1, 2, 7}, {7, 2, 3, 6}, {6, 3, 4, 5}};
+    GFX_BEGIN = GL_QUADS;
+    for (int q = 0; q < 3; q++)
+        for (int k = 0; k < 4; k++) {
+            const u8* r = ring[order[q][k]];
+            glVertex3v16((a.x * r[0] + b.x * r[1]) >> 8, (a.y * r[0] + b.y * r[1]) >> 8, (a.z * r[0] + b.z * r[1]) >> 8);
+        }
+    glPolyFmt(SOLID);
+    glPopMatrix(1);
+}
+
+// Plain shapes in world coordinates, sent like level vertices
+static void shape_begin(uint16_t colour, u32 format, int kind) {
+    glPushMatrix();
+    glScalef32(inttof32(16), inttof32(16), inttof32(16));
+    glPolyFmt(format | POLY_FOG);
+    GFX_TEX_FORMAT = 0; GFX_COLOR = colour;
+    GFX_BEGIN = kind;
+}
+static void shape_point(const int32_t p[3]) { glVertex3v16(p[0] >> g_shift, p[1] >> g_shift, p[2] >> g_shift); }
+static void shape_end(void) { glPolyFmt(SOLID); glPopMatrix(1); }
+
+void gx_fan(const int32_t (*p)[3], int count, uint16_t colour, int alpha, bool both) {
+    shape_begin(colour, POLY_ALPHA(alpha) | (both ? POLY_CULL_NONE : POLY_CULL_BACK) | POLY_ID(alpha < 31 ? 2 : 0), GL_TRIANGLES);
+    for (int i = 1; i + 1 < count; i++) { shape_point(p[0]); shape_point(p[i]); shape_point(p[i + 1]); }
+    shape_end();
+}
+
+void gx_line(const int32_t a[3], const int32_t b[3], uint16_t colour) {
+    shape_begin(colour, POLY_ALPHA(31) | POLY_CULL_NONE, GL_TRIANGLES);
+    shape_point(a); shape_point(b); shape_point(b);
+    shape_end();
+}
+
+void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
+    if (g_ramp_n == RAMPS || f->alpha < 8 || f->width > 64) return;
+    g_glow_size[0] = f->width; g_glow_size[1] = f->height;
+    int slot = texture_slot((u32)f->rgba | (f->additive ? TEX_LIGHT : TEX_GLOW));
+    if (slot < 0) return;
+    u16* ramp = g_ramp[g_ramp_n];
+    for (int i = 0; i < 32; i++) {
+        int v[3];
+        for (int k = 0; k < 3; k++) v[k] = (f->dark[k] * (31 - i) + f->light[k] * i) / (31 * 8);
+        int top = v[0] > v[1] ? v[0] : v[1];
+        if (v[2] > top) top = v[2];
+        if (f->additive && top) for (int k = 0; k < 3; k++) v[k] = v[k] * 31 / top;
+        ramp[i] = RGB15(v[0], v[1], v[2]);
+    }
+    glPushMatrix();
+    int s = g_shift;
+    m4x3 t = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    glPolyFmt(POLY_ALPHA(f->alpha >> 3) | POLY_CULL_NONE | POLY_ID(8 + g_ramp_n) | POLY_FOG);
+    GFX_COLOR = 0x7FFF;
+    GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | 2 << 20 | 2 << 23 | GL_RGB32_A3 << 26;
+    GFX_PAL_FORMAT = (RAMPS_AT + g_ramp_n++ * 64) >> 4;
+    vec r = {g_right.x * half_x >> 8 >> s, g_right.y * half_x >> 8 >> s, g_right.z * half_x >> 8 >> s};
+    vec u = {g_up.x * half_y >> 8 >> s, g_up.y * half_y >> 8 >> s, g_up.z * half_y >> 8 >> s};
+    GFX_BEGIN = GL_QUADS;
+    static const s8 corner[4][2] = {{-1, 1}, {-1, -1}, {1, -1}, {1, 1}};
+    for (int k = 0; k < 4; k++) {
+        int a = corner[k][0], b = corner[k][1];
+        GFX_TEX_COORD = (a > 0 ? 512 : 0) | (b < 0 ? 512 : 0) << 16;
+        glVertex3v16(r.x * a + u.x * b, r.y * a + u.y * b, r.z * a + u.z * b);
+    }
+    glPolyFmt(SOLID);
+    glPopMatrix(1);
+}
+
+// --- level --------------------------------------------------------------------------------------------------------------
+bool gx_stage_load(int index) {
+    char path[64];
+    free(g_file); g_file = NULL; g_level = NULL;
+    if (!stages[index].name) return false;
+    snprintf(path, sizeof path, "nitro:/stages/%s.bin", stages[index].name);
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    Level h;
+    if (fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMG2", 4)) ds_die("bad level file %s", path);
+    g_file = gx_alloc(h.palettes);     // the geometry stays, textures only pass through
+    if (!g_file) ds_die("no memory for level geometry: %lu KB", h.palettes >> 10);
+    fseek(f, 0, SEEK_SET);
+    if (fread(g_file, 1, h.palettes, f) != h.palettes) ds_die("short read in %s", path);
+    fseek(f, h.palettes, SEEK_SET);
+    g_level = (const Level*)g_file;
+    for (int k = 0; k < 2; k++) if ((h.part[k].segments - h.part[k].leaves) / 2 > sizeof g_leaf_bucket) ds_die("too many leaves");
+    if (h.texel_bytes > MODEL_TEXELS_AT || h.palette_bytes > MODEL_PALETTES_AT) ds_die("level textures too large");
+    static u8 pass[4096] ALIGN(32);
+    ds_wait_vblank();
+    REG_MASTER_BRIGHT = 0x8010;        // black until the new level's first picture: the old one is losing its textures
+    vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
+    for (u32 part = 0; part < 2; part++) {
+        u8* to = part ? (u8*)VRAM_A : (u8*)VRAM_E;
+        for (u32 left = part ? h.texel_bytes : h.palette_bytes; left;) {
+            u32 n = left < sizeof pass ? left : sizeof pass;
+            if (fread(pass, 1, n, f) != n) ds_die("short read in %s", path);
+            DC_FlushRange(pass, sizeof pass);
+            dmaCopyWords(3, pass, to, (n + 3) & ~3u);
+            to += n; left -= n;
+        }
+    }
+    fclose(f);
+    vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
+    g_cut = g_cut_least = stages[index].cut; g_reach = 160; g_fine = 256; g_water = stages[index].water;
+    return true;
+}
+
+// A tree walk: depth first, because most branches lie beyond the cut or behind the camera, then the sides of the view,
+// which need no more tests below a branch that is completely inside.
+ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_collect(bool far, uint16_t* leaves, int limit) {
+    if (!g_level) return 0;
+    const Chunk* first = (const Chunk*)(g_file + g_level->part[far].chunks);
+    const Chunk *c = first, *end = first + g_level->chunk_n[far], *inside = first;
+    int count = 0;
+    s32 cut = g_cut;
+    s32 f[3] = {g_front.x >> 2, g_front.y >> 2, g_front.z >> 2}, r[3] = {g_right.x >> 2, g_right.y >> 2, g_right.z >> 2};
+    s32 u[3] = {g_up.x >> 2, g_up.y >> 2, g_up.z >> 2}, o[3] = {g_eye.x >> 4, g_eye.y >> 4, g_eye.z >> 4};
+    s32 p[4][6], fx = abs(f[0]), fy = abs(f[1]), fz = abs(f[2]);
+    for (int k = 0; k < 3; k++) {
+        s32 h = f[k] * g_tan_x >> 10, v = f[k] * g_tan_y >> 10;
+        p[0][k] = h - r[k]; p[1][k] = h + r[k]; p[2][k] = v - u[k]; p[3][k] = v + u[k];
+        for (int q = 0; q < 4; q++) p[q][3 + k] = abs(p[q][k]);
+    }
+    while (c < end) {
+        s32 mx = ((c->min[0] + c->max[0]) >> 1) - o[0], ex = ((c->max[0] - c->min[0]) >> 1) + 1;
+        s32 my = ((c->min[1] + c->max[1]) >> 1) - o[1], ey = ((c->max[1] - c->min[1]) >> 1) + 1;
+        s32 mz = ((c->min[2] + c->max[2]) >> 1) - o[2], ez3 = ((c->max[2] - c->min[2]) >> 1) + 1;
+        s32 z = (f[0] * mx + f[1] * my + f[2] * mz) >> 10, ez = (fx * ex + fy * ey + fz * ez3) >> 10;
+        if (z + ez < 0 || (far ? z + ez < cut : z - ez > cut)) { c = first + c->skip; continue; }
+        if (c >= inside) {
+            bool all = true;
+            int q = 0;
+            for (; q < 4; q++) {
+                s32 d = p[q][0] * mx + p[q][1] * my + p[q][2] * mz, e = p[q][3] * ex + p[q][4] * ey + p[q][5] * ez3;
+                if (d + e < 0) break;
+                if (d < e) all = false;
+            }
+            if (q < 4) { c = first + c->skip; continue; }
+            if (all) inside = first + c->skip;
+        }
+        if (c->leaf != LEAF_NONE && (!far || z > cut) && count < limit) {
+            s32 b = (z - ez) >> 6;
+            g_leaf_bucket[c->leaf] = b < 0 ? 0 : b >= BUCKETS ? BUCKETS - 1 : b;
+            leaves[count++] = c->leaf;
+        }
+        c++;
+    }
+    return count;
+}
+
+void gx_stage_queue(bool far, const uint16_t* leaves, int count, int mission, int32_t time) {
+    if (!g_level) return;
+    const u16* first = (const u16*)(g_file + g_level->part[far].leaves);
+    const Segment* segments = (const Segment*)(g_file + g_level->part[far].segments);
+    const u32* lists = (const u32*)(g_file + g_level->part[far].lists);
+    u32 other = mission ? 1u << (mission - 1) : 0;
+    for (int k = 0; k < 4; k++)
+        for (int i = 0; i < 2; i++) g_scroll[k][i] = (s32)(((s64)g_level->scroll[k][i] * time >> 8) % 8192) >> 4;
+    for (int i = 0; i < count; i++) {
+        u32 l = leaves[i];
+        for (const Segment *s = segments + first[l], *end = segments + first[l + 1]; s < end; s++) {
+            if (!s->words || (s->missions && !(s->missions & other)) || g_drawn_n == MAX_DRAWN) continue;
+            u16* b = &g_bucket[g_leaf_bucket[l]];
+            g_drawn[g_drawn_n].list = lists + s->first; g_drawn[g_drawn_n].words = s->words;
+            g_drawn[g_drawn_n].kind = s->kind & SEG_SCROLL; g_drawn[g_drawn_n].far = far;
+            g_drawn[g_drawn_n].next = *b;
+            *b = g_drawn_n++;
+        }
+    }
+}
+
+void gx_stage_hide_glass(const int32_t centre[3], int radius) {
+    if (!g_level) return;
+    for (int far = 0; far < 2; far++) {
+        const Chunk* c = (const Chunk*)(g_file + g_level->part[far].chunks);
+        const u16* first = (const u16*)(g_file + g_level->part[far].leaves);
+        Segment* segments = (Segment*)(g_file + g_level->part[far].segments);
+        for (u32 i = 0; i < g_level->chunk_n[far]; i++) {
+            if (c[i].leaf == LEAF_NONE) continue;
+            s64 d = 0;
+            for (int k = 0; k < 3; k++) { s32 e = (((c[i].min[k] + c[i].max[k]) >> 1) << g_level->shift[far]) - centre[k]; d += (s64)e * e; }
+            if (d > (s64)radius * radius) continue;
+            for (u32 s = first[c[i].leaf]; s < first[c[i].leaf + 1]; s++) if (segments[s].kind & SEG_GLASS) segments[s].words = 0;
+        }
+    }
+}
+
+void gx_water(int density) {
+    static int now = -2;
+    if (density == now) return;
+    now = density;
+    if (density) glEnable(GL_FOG); else glDisable(GL_FOG);
+    if (density < 0) glFogColor(5, 12, 20, 31); else glFogColor(0, 0, 16, 31);
+    for (int i = 0; i < 32; i++) glFogDensity(i, density < 0 ? 46 : density);
+    // The background is clear so that the sky layer shows. Dimming goes over it too: fog gives the background its own alpha.
+    if (density < 0) GFX_CLEAR_COLOR = RGB15(4, 9, 16) | 31 << 16 | 63 << 24;
+    else GFX_CLEAR_COLOR = RGB15(0, 0, 16) | (density ? 1 << 15 : 0) | 63 << 24;
+}
+
+void gx_view(const int32_t eye[3], const int32_t front14[3], const int32_t up14[3], int shift, int lens) {
+    g_shift = shift;
+    g_tan_x = (1 << 20) / lens; g_tan_y = g_tan_x * 3 / 4;
+    const s32 near = 410, far = 200 << 12;
+    m4x4 p = {{lens * 4, 0, 0, 0, 0, lens * 16 / 3, 0, 0, 0, 0, -divf32(far + near, far - near), -4096, 0, 0, -divf32(2 * mulf32(far, near), far - near), 0}};
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrix4x4(&p);
+    g_eye = (vec){eye[0] * 16 >> shift, eye[1] * 16 >> shift, eye[2] * 16 >> shift};
+    g_front = unit((vec){front14[0] >> 2, front14[1] >> 2, front14[2] >> 2});
+    g_right = unit(cross(g_front, (vec){up14[0] >> 2, up14[1] >> 2, up14[2] >> 2}));
+    g_up = cross(g_right, g_front);
+    m4x3 m = {{g_right.x, g_up.x, -g_front.x, g_right.y, g_up.y, -g_front.y, g_right.z, g_up.z, -g_front.z,
+               -dot(g_eye, g_right), -dot(g_eye, g_up), dot(g_eye, g_front)}};
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrix4x3(&m);
+    glPolyFmt(SOLID);
+    memset(g_bucket, 0xFF, sizeof g_bucket);
+    g_drawn_n = 0;
+}
+
+void gx_frame_end(void) {
+    glScalef32(inttof32(16), inttof32(16), inttof32(16));
+    for (int k = 0; k < BUCKETS; k++)      // nearest first, so an overflow only loses the distance
+        for (int i = g_bucket[k]; i != 0xFFFF; i = g_drawn[i].next) {
+            int scroll = g_drawn[i].kind;
+            if (scroll) {
+                const s32* d = g_scroll[scroll - 1];
+                m4x4 m = {{4096, 0, 0, 0, 0, 4096, 0, 0, 0, 0, 0, 0, d[0] << 12 >> g_drawn[i].far, d[1] << 12 >> g_drawn[i].far, 0, 0}};
+                glMatrixMode(GL_TEXTURE);
+                glLoadMatrix4x4(&m);
+                glMatrixMode(GL_MODELVIEW);
+                if (g_water < 31) glPolyFmt(POLY_ALPHA(g_water) | POLY_CULL_BACK | POLY_ID(2) | POLY_FOG);
+            }
+            fifo_words(g_drawn[i].list, g_drawn[i].words);
+            if (scroll && g_water < 31) glPolyFmt(SOLID);
+        }
+    STAT(4);
+    while (GFX_STATUS & BIT(27));
+    STAT(5);
+    extern u32 g_stat_polys, g_stat_verts;
+    g_stat_polys = GFX_POLYGON_RAM_USAGE; g_stat_verts = GFX_VERTEX_RAM_USAGE;
+    glFlush(GL_WBUFFERING);
+}
+
+// The limits are 2048 polygons, 6144 vertices and 560000 ticks. Growing slowly inside a wide margin keeps it from swinging.
+// Under pressure the level gives way first, down to its own least distance, then the distance
+// objects are drawn to, then the level once more.
+void gx_tune(uint32_t ticks) {
+    extern u32 g_stat_polys, g_stat_verts, g_stat_cut, g_stat_over;
+    bool over = g_stat_polys > 2000 || g_stat_verts > 6000;
+    if (over) g_stat_over++;
+    if (over || g_stat_polys > 1900 || g_stat_verts > 5650 || ticks > 500000) {
+        if (g_cut > g_cut_least) g_cut -= g_cut >> (over ? 2 : 5);
+        else if (g_fine > 0) g_fine -= over ? 48 : 4;            // the ground and the distance matter more
+        else if (g_reach > REACH_LEAST) g_reach -= over ? 16 : 2;
+        else g_cut -= g_cut >> (over ? 3 : 6);
+    } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < 440000) {
+        if (g_cut < g_cut_least) g_cut += g_cut >> 6;
+        else if (g_reach >= REACH_LEAST + 32 && g_fine < 256) g_fine += 2;
+        else {                             // quickly while there is plenty of room, as after a level change
+            bool room = g_stat_polys < 1300 && g_stat_verts < 3900 && ticks < 330000;
+            if (g_reach < 256) g_reach += room ? 8 : 1;
+            if (g_reach >= 256 || room) g_cut += g_cut >> (room ? 4 : 6);
+        }
+    }
+    g_cut = g_cut < g_cut_least * 5 / 8 ? g_cut_least * 5 / 8 : g_cut > CUT_MOST ? CUT_MOST : g_cut;
+    g_reach = g_reach < REACH_LEAST ? REACH_LEAST : g_reach > 256 ? 256 : g_reach;
+    g_fine = g_fine < 0 ? 0 : g_fine > 256 ? 256 : g_fine;
+    g_stat_cut = g_cut;
+}
+
+int gx_reach(void) { return g_reach; }
+int gx_fine(void) { return g_fine; }
+
+void gx_init(void) {
+    objects_index();
+    extern const u16 game_palette[256];
+    static u16 palette[256] ALIGN(32);
+    glInit();
+    glEnable(GL_TEXTURE_2D | GL_ANTIALIAS | GL_BLEND);
+    glClearPolyID(63); glClearDepth(0x7FFF); glViewport(0, 0, 255, 191);
+    glFogShift(5); glFogOffset(0);
+    gx_water(0);
+    memcpy(palette, game_palette, sizeof palette);
+    for (int i = 0; i < 256; i++) g_dark[i] = (palette[i] & 31) + (palette[i] >> 5 & 31) + (palette[i] >> 10 & 31) < 9;
+    DC_FlushRange(palette, sizeof palette);
+    vramSetBankE(VRAM_E_LCD);
+    dmaCopyWords(3, palette, (u8*)VRAM_E + PALETTE_AT, sizeof palette);
+    vramSetBankE(VRAM_E_TEX_PALETTE);
+    vramSetBankD(VRAM_D_TEXTURE_SLOT3);
+}

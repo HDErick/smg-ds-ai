@@ -1,0 +1,458 @@
+"""Makes the detailed Marios and the pipe from the original models on the disc, simplified only as far as the DS needs.
+usage: hires.py <smg-gba folder> <output folder> [mario|mariobee|ghostmario|pipe]
+
+The game animates Mario as 140 points. Every point of the detailed Mario is a weighted sum of a few of those, fitted
+over a sample of all his animation frames against the original skeleton, so every animation and blend keeps working."""
+import heapq, json, math, multiprocessing, os, struct, sys, time, zlib
+
+GBA, OUT = sys.argv[1], sys.argv[2]
+WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe"]
+sys.path.insert(0, os.path.join(GBA, "tools/asset_construction"))
+import figures_j3d as J
+import mario_figure as MF
+import textures_gx as GX
+from common import Dump, read_pak
+
+SCALE = 0.004                 # original units to the game's metres; the game's points are 1/1000 of that
+LINKS = 6                     # animation points per detailed point
+dump = Dump(os.path.join(GBA, "build/orig/files"))
+
+
+def sub(a, b): return tuple(x - y for x, y in zip(a, b))
+def dot(a, b): return sum(x * y for x, y in zip(a, b))
+def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+def unit(a):
+    n = math.sqrt(dot(a, a)) or 1.0
+    return tuple(x / n for x in a)
+
+
+# --- mesh: points welded over all shapes; a corner is (point, material, uv) ------------------------------------------
+class Mesh:
+    def __init__(self, model):
+        self.pos, self.skin, self.faces = [], [], []
+        ids = {}
+        for (mat, verts, tris), placed in zip(model.shapes, J.bind_geometry(model)):
+            corner = []
+            for (drw, att), p in zip(verts, placed):
+                skin = tuple(sorted((j, round(w, 4)) for j, w in model.influences(drw)))
+                key = (tuple(round(x, 2) for x in p), skin)
+                if key not in ids:
+                    ids[key] = len(self.pos); self.pos.append(tuple(p)); self.skin.append(dict(skin))
+                uv = model.arrays[13][att[13]] if 13 in att else (0.0, 0.0)
+                corner.append((ids[key], mat, (round(uv[0], 4), round(uv[1], 4))))
+            for a, b, c in tris:                                  # the console's front faces run clockwise
+                if len({corner[a][0], corner[b][0], corner[c][0]}) == 3: self.faces.append((corner[a], corner[c], corner[b]))
+        self.faces = list(dict.fromkeys(self.faces))
+        self.normals()
+
+    def normals(self):
+        n = [[0.0] * 3 for _ in self.pos]
+        for f in self.faces:
+            p = [self.pos[c[0]] for c in f]
+            v = cross(sub(p[1], p[0]), sub(p[2], p[0]))
+            for c in f:
+                for k in range(3): n[c[0]][k] += v[k]
+        self.normal = [unit(x) for x in n]
+
+    def simplify(self, target, uv_scale, importance):
+        """Edge collapses onto existing points, cheapest first, by the distance to the original surface in position and
+        texture space together. Texture seams and open edges only shorten along themselves."""
+        faces = dict(enumerate(self.faces))
+        around = [set() for _ in self.pos]
+        for i, f in faces.items():
+            for c in f: around[c[0]].add(i)
+        full = lambda c: self.pos[c[0]] + (c[2][0] * uv_scale, c[2][1] * uv_scale)
+        quad, area_of = {}, [0.0] * len(self.pos)
+
+        def add(c, q):
+            old = quad.get(c)
+            quad[c] = q if old is None else [x + y for x, y in zip(old, q)]
+
+        def plane_quadric(p, axes, w):                            # squared distance to the flat through p along axes
+            q = [w if i == j else 0.0 for i in range(5) for j in range(5)] + [-w * x for x in p] + [w * dot(p, p)]
+            for e in axes:
+                d = dot(p, e)
+                for i in range(5):
+                    for j in range(5): q[i * 5 + j] -= w * e[i] * e[j]
+                    q[25 + i] += w * d * e[i]
+                q[30] -= w * d * d
+            return q
+
+        def value(q, p):
+            s = q[30]
+            for i in range(5):
+                r = 2 * q[25 + i]
+                for j in range(5): r += q[i * 5 + j] * p[j]
+                s += r * p[i]
+            return s
+
+        edges = {}
+        for f in self.faces:
+            p = [full(c) for c in f]
+            a = math.sqrt(dot(*[cross(sub(p[1][:3], p[0][:3]), sub(p[2][:3], p[0][:3]))] * 2)) / 2
+            e1 = unit(sub(p[1], p[0])); d = sub(p[2], p[0]); t = dot(d, e1)
+            e2 = unit(tuple(x - t * y for x, y in zip(d, e1)))
+            q = plane_quadric(p[0], (e1, e2), a * importance.get(f[0][1], 1.0))
+            for k in range(3):
+                add(f[k], q); area_of[f[k][0]] += a
+                edges.setdefault(frozenset((f[k][0], f[(k + 1) % 3][0])), []).append((f, k))
+        for uses in edges.values():
+            if len(uses) != 1: continue
+            f, k = uses[0]
+            a, b = full(f[k]), full(f[(k + 1) % 3])
+            e = unit(sub(b[:3], a[:3])) + (0.0, 0.0)
+            q = plane_quadric(a[:3] + (0.0, 0.0), (e, (0, 0, 0, 1, 0), (0, 0, 0, 0, 1)), 3 * dot(sub(b[:3], a[:3]), sub(b[:3], a[:3])))
+            add(f[k], q); add(f[(k + 1) % 3], q)
+
+        def normal(p): return cross(sub(p[1], p[0]), sub(p[2], p[0]))
+
+        def cost(u, v):
+            shared = around[u] & around[v]
+            if not shared: return None
+            move = {}
+            for i in shared:
+                cu = next(c for c in faces[i] if c[0] == u); cv = next(c for c in faces[i] if c[0] == v)
+                if move.setdefault(cu[1:], cv) != cv: return None
+            near = lambda x: {c[0] for i in around[x] for c in faces[i]} - {x}
+            if len((near(u) & near(v))) != len(shared): return None
+            use = {}
+            for i in around[u]:
+                for c in faces[i]:
+                    if c[0] != u: use[c[0]] = use.get(c[0], 0) + 1
+            if len(shared) != 1 and 1 in use.values(): return None      # would pull an open edge inwards
+            total, seen = 0.0, set()
+            for i in around[u]:
+                f = faces[i]; cu = next(c for c in f if c[0] == u)
+                if cu[1:] not in move: return None
+                if cu not in seen: seen.add(cu); total += value(quad[cu], full(move[cu[1:]]))
+                if i in shared: continue
+                before = normal([self.pos[c[0]] for c in f]); after = normal([self.pos[v if c[0] == u else c[0]] for c in f])
+                if dot(before, after) <= 0.25 * math.sqrt(dot(before, before) * dot(after, after)): return None
+            su, sv = self.skin[u], self.skin[v]
+            differ = sum(abs(su.get(j, 0) - sv.get(j, 0)) for j in set(su) | set(sv)) / 2
+            d = sub(self.pos[u], self.pos[v])
+            return max(total, 0.0) + (0.04 * differ + 0.0005) * dot(d, d) * area_of[u], move
+
+        stamp = [0] * len(self.pos); heap = []
+
+        def push(u):
+            best = None
+            for v in {c[0] for i in around[u] for c in faces[i]} - {u}:
+                r = cost(u, v)
+                if r and (best is None or r[0] < best[0]): best = (r[0], v)
+            if best: heapq.heappush(heap, (best[0], u, best[1], stamp[u]))
+
+        for u in range(len(self.pos)):
+            if around[u]: push(u)
+        while len(faces) > target and heap:
+            _, u, v, s = heapq.heappop(heap)
+            if s != stamp[u] or not around[u]: continue
+            r = cost(u, v)
+            if not r: stamp[u] += 1; push(u); continue
+            _, move = r
+            for old in {c for i in around[u] for c in faces[i] if c[0] == u}: add(move[old[1:]], quad[old])
+            area_of[v] += area_of[u]
+            for i in list(around[u]):
+                f = faces[i]
+                if i in around[v]:
+                    for c in f: around[c[0]].discard(i)
+                    del faces[i]
+                else:
+                    faces[i] = tuple(move[c[1:]] if c[0] == u else c for c in f)
+                    around[u].discard(i); around[v].add(i)
+            for x in {c[0] for i in around[v] for c in faces[i]} | {v}: stamp[x] += 1; push(x)
+        self.faces = list(faces.values())
+
+
+# --- output: triangle strips -----------------------------------------------------------------------------------------
+def strips(tris):
+    """tris: triples of hashable corners; returns lists of corners, every other triangle turned as the DS expects"""
+    left = dict(enumerate(tris)); edge = {}
+    for i, t in left.items():
+        for k in range(3): edge.setdefault((t[k], t[(k + 1) % 3]), []).append(i)
+    out = []
+    while left:
+        best = None
+        for i in list(left)[:40]:
+            for r in range(3):
+                t = left[i]; s = [t[r], t[(r + 1) % 3], t[(r + 2) % 3]]; used = {i}
+                while True:
+                    e = (s[-1], s[-2]) if len(s) & 1 else (s[-2], s[-1])
+                    n = next((j for j in edge.get(e, ()) if j in left and j not in used), None)
+                    if n is None: break
+                    used.add(n); s.append(next(c for k, c in enumerate(left[n]) if (left[n][k - 2], left[n][k - 1]) == e))
+                if best is None or len(used) > len(best[1]): best = (s, used)
+        out.append(best[0])
+        for i in best[1]: del left[i]
+    return out
+
+
+def write(name, points, links, sources, groups, texels=b"", palettes=b"", variants=1):
+    """groups: (texture word per variant, strips of (point, colour, uv word)). Strips are stored as length, then corners."""
+    pad = lambda b: b + b"\0" * (-len(b) % 4)
+    body = [pad(links or b"".join(struct.pack("<4h", *p, 0) for p in points))]
+    table, data, corners = b"", b"", 0
+    for words, runs in groups:
+        table += struct.pack("<3I2H", *(list(words) + [0] * (3 - len(words))), len(runs), 0)
+        for s in runs:
+            data += struct.pack("<I", len(s)); corners += len(s)
+            for p, colour, uv in s: data += struct.pack("<HHI", p * 8, colour, uv)
+    body += [table, data, texels, palettes]
+    head, at = struct.pack("<4s4H", b"SMHD", len(points), sources, len(groups), variants), 12 + 4 * 6
+    offs = []
+    for b in body: offs.append(at); at += len(b)
+    with open(os.path.join(OUT, name + ".bin"), "wb") as f: f.write(head + struct.pack("<6I", *offs, at) + b"".join(body))
+    print("%s: %d points, %d triangles, %d corners in strips, %d KB" % (
+        name, len(points), sum(len(s) - 2 for g in groups for s in g[1]), corners, at >> 10))
+
+
+def game(p): return tuple(max(-32768, min(32767, round(x * SCALE * 1000))) for x in (-p[0], p[2], p[1]))
+def rgb15(c): return min(31, int(c[0] * 31 + .5)) | min(31, int(c[1] * 31 + .5)) << 5 | min(31, int(c[2] * 31 + .5)) << 10
+
+
+def shrink(px, w, h, tw, th):
+    out = []
+    for y in range(th):
+        for x in range(tw):
+            r = [px[k * 4:k * 4 + 4] for yy in range(y * h // th, (y + 1) * h // th) for k in range(yy * w + x * w // tw, yy * w + (x + 1) * w // tw)]
+            solid = [p for p in r if p[3] > 127]
+            out.append(tuple(sum(p[k] for p in solid) // len(solid) for k in range(3)) if len(solid) * 2 > len(r) else None)
+    return out
+
+
+def twice(px, w, h):
+    """a picture with holes at twice the size, the edges of the holes smoothed"""
+    out = []
+    for y in range(h * 2):
+        for x in range(w * 2):
+            u, v = (x - 0.5) / 2, (y - 0.5) / 2; i, j = math.floor(u), math.floor(v); near = []
+            for dj in (0, 1):
+                for di in (0, 1):
+                    a, b = min(max(i + di, 0), w - 1), min(max(j + dj, 0), h - 1); p = px[(b * w + a) * 4:(b * w + a) * 4 + 4]
+                    if p[3] > 127: near.append(((u - i if di else 1 - u + i) * (v - j if dj else 1 - v + j), p))
+            share = sum(s for s, _ in near)
+            out.append(tuple(round(sum(s * p[k] for s, p in near) / share) for k in range(3)) if share >= 0.5 else None)
+    return out
+
+
+def quantise(images, limit):
+    """median cut to `limit` colours; entry 0 stays for holes"""
+    count = {}
+    for im in images:
+        for c in im:
+            if c: c = tuple(x >> 2 for x in c); count[c] = count.get(c, 0) + 1
+    boxes = [list(count)]
+    while len(boxes) < limit:
+        def spread(b): return max(max(c[k] for c in b) - min(c[k] for c in b) for k in range(3)) * math.sqrt(sum(count[c] for c in b))
+        boxes.sort(key=spread); b = boxes.pop()
+        if len(b) < 2: boxes.append(b); break
+        k = max(range(3), key=lambda k: max(c[k] for c in b) - min(c[k] for c in b))
+        b.sort(key=lambda c: c[k]); half, run, i = sum(count[c] for c in b) / 2, 0, 0
+        while i < len(b) - 1 and (run < half or i == 0): run += count[b[i]]; i += 1
+        boxes += [b[:i], b[i:]]
+    palette = [tuple(sum(c[k] * count[c] for c in b) / sum(count[c] for c in b) * 4 + 2 for k in range(3)) for b in boxes]
+    near = {}
+    def index(c):
+        if c is None: return 0
+        c = tuple(x >> 2 for x in c)
+        if c not in near: near[c] = 1 + min(range(len(palette)), key=lambda i: sum((palette[i][k] - c[k] * 4 - 2) ** 2 for k in range(3)))
+        return near[c]
+    return palette, [bytes(index(c) for c in im) for im in images]
+
+
+def solve(A, B, keep):
+    M = [[A[i][j] for j in keep] + [B[i]] for i in keep]
+    m = len(keep)
+    for i in range(m):                                            # symmetric and positive: no pivoting needed
+        row = M[i]; p = row[i]
+        for r in range(i + 1, m):
+            k = M[r][i] / p
+            if k: M[r] = [x - k * y for x, y in zip(M[r], row)]
+    w = [0.0] * m
+    for i in reversed(range(m)): w[i] = (M[i][m] - sum(M[i][j] * w[j] for j in range(i + 1, m))) / M[i][i]
+    return w
+
+
+def fit_some(job, even=0.0012):
+    """For each target point: weights (sum 1) of LINKS source points that follow it best over all frames."""
+    targets, frames, rest_sources, rest_targets, source_bones, target_bones, mine = job
+    out = []
+    noise = len(frames) * 3 * even ** 2       # keeps the weights small
+    for t in mine:
+        order = sorted(range(len(rest_sources)), key=lambda i: dot(*[sub(rest_sources[i], rest_targets[t])] * 2))
+        same = [i for i in order if source_bones[i] == target_bones[t]]
+        base = (same or order)[0]
+        others = [i for i in dict.fromkeys(same[:14] + order[:14]) if i != base]
+        n = len(others); A = [[0.0] * n for _ in range(n)]; B = [0.0] * n      # normal equations of the differences to base
+        cols = [[] for _ in range(n)]; rhs = []
+        for f, src in enumerate(frames):
+            b = src[base]; h = targets[f][t]
+            rhs += [h[0] - b[0], h[1] - b[1], h[2] - b[2]]
+            for c, i in zip(cols, others): s = src[i]; c += [s[0] - b[0], s[1] - b[1], s[2] - b[2]]
+        for i in range(n):
+            B[i] = sum(map(float.__mul__, cols[i], rhs))
+            for j in range(i, n): A[i][j] = A[j][i] = sum(map(float.__mul__, cols[i], cols[j]))
+            A[i][i] += noise
+        def gain(keep): w = solve(A, B, keep); return sum(B[k] * x for k, x in zip(keep, w)), keep
+        keep = []
+        while len(keep) < min(n, LINKS + 1): keep = max(gain(keep + [k]) for k in range(n) if k not in keep)[1]
+        while len(keep) > LINKS - 1: keep = max(gain([x for x in keep if x != k]) for k in keep)[1]
+        w = solve(A, B, keep)
+        sq = [sum(cols[k][r] * x for k, x in zip(keep, w)) - rhs[r] for r in range(len(rhs))]
+        q = [round(x * 4096) for x in w]
+        out.append(([(others[k], x) for k, x in zip(keep, q)] + [(base, 4096 - sum(q))], [sum(x * x for x in sq[r:r + 3]) for r in range(0, len(sq), 3)]))
+    return out
+
+
+def fit(name, targets, frames, rest_sources, rest_targets, source_bones, target_bones):
+    n = len(rest_targets)
+    with multiprocessing.Pool(4) as pool:
+        parts = pool.map(fit_some, [(targets, frames, rest_sources, rest_targets, source_bones, target_bones, range(k, n, 8)) for k in range(8)], 1)
+    done = [parts[t % 8][t // 8] for t in range(n)]
+    wrong = [x for _, e in done for x in e]
+    print("%s: points follow the original within %.1f mm on average, %.1f mm at worst (he is 600 mm tall)" % (
+        name, 1000 * math.sqrt(sum(wrong) / len(wrong)), 1000 * math.sqrt(max(wrong))))
+    return [l for l, _ in done]
+
+
+# --- Mario, with and without his bee suit, and his ghost -------------------------------------------------------------
+# materials: 0 body, 1 cap, 2 eyelids, 3 4 eyeballs, 5 face, then hair and hands; the bee has a fur collar before those
+COMMON = [("mario_eyeLid.0", 32, 32), ("MarioEyeBall", 64, 64), ("MarioFace", 64, 64), ("MarioHair", 32, 32), ("MarioHand", 32, 64)]
+CHARACTERS = {
+    "mario": dict(source="ObjectData/Mario.arc:mario.bdl", target=640, importance={1: 1.6, 2: 12.0, 3: 60.0, 4: 60.0, 5: 3.0, 6: 1.5},
+                  pictures=[("MarioBody.0", 128, 64), ("MarioCap.0", 64, 32)] + COMMON + [("MarioBody.2", 128, 64), ("MarioCap.2", 64, 32)],
+                  image_of={0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 8: 6}, fire=(7, 8)),
+    "mariobee": dict(source="ObjectData/BeeMario.arc:beemario.bdl", target=660, importance={1: 1.6, 2: 12.0, 3: 60.0, 4: 60.0, 5: 3.0, 7: 1.5},
+                     pictures=[("BeeMarioBody", 128, 64), ("BeeMarioCap", 64, 32)] + COMMON + [("FurCollar_vBody", 32, 32)],
+                     image_of={0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 7, 7: 5, 8: 6, 9: 6}, wings=True),
+    "ghostmario": dict(source="ObjectData/Mario.arc:mario.bdl", target=480, importance={5: 2.0}, pictures=None, image_of={})}
+WINGS = 9                     # of the last 15 points of the game's bee: two wings and their blur; the feelers are part of the cap here
+
+
+def png(path):
+    """width, height and RGBA rows of the build's own pictures (8 bits, not interlaced)"""
+    data = open(path, "rb").read(); at, body, size = 8, b"", None
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8]); part = data[at + 8:at + 8 + n]; at += 12 + n
+        if kind == b"IHDR": size = struct.unpack(">2I5B", part)
+        if kind == b"IDAT": body += part
+    w, h, depth, kind = size[:4]; bpp = {2: 3, 6: 4}[kind]; assert depth == 8 and not size[6]
+    raw = zlib.decompress(body); out, old = bytearray(), bytearray(w * bpp)
+    for y in range(h):
+        f = raw[y * (w * bpp + 1)]; row = bytearray(raw[y * (w * bpp + 1) + 1:(y + 1) * (w * bpp + 1)])
+        for i in range(len(row)):
+            a = row[i - bpp] if i >= bpp else 0; b = old[i]; c = old[i - bpp] if i >= bpp else 0
+            p = a + b - c; near = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            row[i] = (row[i] + (0, a, b, (a + b) >> 1, near)[f]) & 255
+        for x in range(w): out += row[x * bpp:x * bpp + bpp] + (b"" if bpp == 4 else b"\xff")
+        old = row
+    return w, h, bytes(out)
+
+
+def character(name):
+    this = CHARACTERS[name]
+    data = dump.load(this["source"])
+    model = J.Model(data); mesh = Mesh(model)
+    first = len(mesh.faces)
+    mesh.simplify(this["target"], 24.0 if this["pictures"] else 0.0, this["importance"])
+    # eyes and lids lie close to the face: with fewer corners they would sink into it
+    for p, ahead in {c[0]: {2: 1.1, 3: 0.8, 4: 0.8}[c[1]] for f in mesh.faces for c in f if c[1] in (2, 3, 4)}.items():
+        x, y, z = mesh.pos[p]; mesh.pos[p] = (x, y, z + ahead)
+    used = sorted({c[0] for f in mesh.faces for c in f}); number = {p: i for i, p in enumerate(used)}
+    per = {}
+    for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
+    print("%s: %d of %d triangles; per material %s" % (name, len(mesh.faces), first, sorted(per.items())))
+
+    pak = read_pak(os.path.join(GBA, "asset_construction/mario_figure/mario_figure.pak")); meta = json.loads(pak["meta.json"])
+    corrections = [(c[0], tuple(x / 1e10 for x in c[1:4]), tuple(x / 1e7 for x in c[4:7])) for c in meta["corrections"]]
+    src = MF.Sources(dump, corrections)
+    folder = os.path.join(GBA, "build/constructed/assets/figures", name)
+    def lines(n, tag): return [l.split()[1:] for l in open(os.path.join(folder, n)) if l.startswith(tag + " ")]
+    def load(n): return [tuple(map(float, l)) for l in lines(n, "v")][:140]          # the bee's wings and feelers come after
+    sources, targets, k = [], [], 0
+    for clip, n, group, bck, start, step in (c[:6] for c in meta["figures"][name]):
+        for i in range(n):
+            k += 1
+            if i and k % (17 if name == "mario" else 7): continue   # the first key of every clip, and some of the others
+            pose = src.pose(bck, start + i * step)
+            sources.append(load("k_%s_%02d.obj" % (clip, i)))
+            targets.append([MF.skin(pose, list(mesh.skin[p]), list(mesh.skin[p].values()), tuple(x * SCALE for x in mesh.pos[p])) for p in used])
+    main = lambda bones, weights: max(zip(weights, bones))[1]
+    links = fit(name, targets, sources, load(name + "_base.obj"), [tuple(x * SCALE for x in mesh.pos[p]) for p in used],
+                [main(b, [q / 1e8 for q in w] + [1 - sum(w) / 1e8]) for b, w, _ in meta["groups"]["0"]],
+                [main(list(mesh.skin[p]), list(mesh.skin[p].values())) for p in used])
+    points = [game(mesh.pos[p]) for p in used]
+    image_of, wanted = this["image_of"], this["pictures"]
+    texels, palettes, groups, looks = b"", b"", [], 1
+    if wanted:
+        names = model.texture_names; heads = GX.j3d_texture_headers(data)
+        def picture(n, tw, th):
+            w, h, px = GX.bti_levels(data, heads[names.index(n)], False)[0]
+            return shrink(px, w, h, tw, th)
+        images = [picture(*w) for w in wanted]
+        if this.get("wings"):
+            w, h, px = png(os.path.join(folder, "mariobeeparts.png")); wanted = wanted + [("parts", w * 2, h * 2)]; images.append(twice(px, w, h))
+        palette, images = quantise(images, 255)
+        words = []
+        for (_, w, h), im in zip(wanted, images):
+            words.append(len(texels) >> 3 | (w.bit_length() - 4) << 20 | (h.bit_length() - 4) << 23 | 4 << 26); texels += im
+        words[2] |= 1 << 29                                       # the eyelids have holes for the eyes
+        def frost(c):
+            l = (c[0] * .3 + c[1] * .5 + c[2] * .2) / 255; l = l ** 0.7
+            return (0.16 + 0.80 * l, 0.42 + 0.56 * l, 0.66 + 0.34 * l)
+        colours = [[0] + [rgb15([x / 255 for x in c]) for c in palette]]
+        if "fire" in this: colours.append([0] + [rgb15(frost(c)) for c in palette]); looks = 3
+        palettes = b"".join(struct.pack("<256H", *(p + [0] * (256 - len(p)))) for p in colours)
+
+    def corner(c):
+        # light from above and a little from the front, fixed to the body
+        n = mesh.normal[c[0]]; l = 0.80 + 0.17 * n[1] + 0.09 * n[2]
+        if not wanted: return number[c[0]], max(0, min(31, round(l * 31))) * 0x421, sky(points[number[c[0]]])
+        i = image_of[c[1]]; _, w, h = wanted[i]
+        if i in (2, 3): l = 1.0
+        return number[c[0]], max(0, min(31, round(l * 31))) * 0x421, (round(c[2][0] * w * 16) & 0xFFFF) | (round(c[2][1] * h * 16) & 0xFFFF) << 16
+    for i in range(len(set(image_of.values())) or 1):
+        tris = [tuple(corner(c) for c in f) for f in mesh.faces if not wanted or image_of[f[0][1]] == i]
+        fire = words[this["fire"][i]] if "fire" in this and i < 2 else words[i] if wanted else 0
+        groups.append(((words[i], fire, words[i]) if wanted else (0, 0, 0), strips(tris)))
+    if this.get("wings"):                                         # flat triangles with cut-out pictures, seen from both sides
+        uv = [tuple(map(float, l)) for l in lines(name + "_base.obj", "vt")][-15:]; at = len(points); runs = []
+        base = [tuple(map(float, l)) for l in lines(name + "_base.obj", "v")][140:140 + WINGS]
+        for k in range(WINGS):
+            points.append(tuple(round(x * 1000) for x in (-base[k][0], base[k][2], base[k][1]))); links.append([(140 + k, 4096)] + [(0, 0)] * (LINKS - 1))
+        for t in range(0, WINGS, 3):
+            c = [(at + t + k, 0x7FFF, round(uv[t + k][0] * wanted[-1][1] * 16) | round((1 - uv[t + k][1]) * wanted[-1][2] * 16) << 16) for k in range(3)]
+            runs += [c, c[::-1]]
+        groups.append(((words[-1] | 1 << 29,) * 3, runs))
+    blob = b"".join(struct.pack("<%dI" % LINKS, *((w & 0xFFFF) << 16 | i * 8 for i, w in l)) for l in links)
+    write(name, points, blob, 155 if this.get("wings") else 140, groups, texels, palettes, looks)
+
+
+def sky(p):
+    """the ghost's picture of the night sky, laid over it from the front: 32 texels for half its height"""
+    return round((p[0] - p[1] * .5) * 1.7) & 0xFFFF | (round((p[2] + p[1] * .3) * 1.7) & 0xFFFF) << 16
+
+
+# --- the pipe: shaded by its own shape instead of the console's reflection picture ------------------------------------
+def pipe():
+    mesh = Mesh(J.Model(dump.load("ObjectData/EarthenPipe.arc:earthenpipe.bdl")))
+    first = len(mesh.faces); mesh.simplify(260, 0.0, {})
+    print("pipe: %d of %d triangles" % (len(mesh.faces), first))
+    used = sorted({c[0] for f in mesh.faces for c in f}); number = {p: i for i, p in enumerate(used)}
+
+    def corner(c, face):
+        n, y = mesh.normal[c[0]], mesh.pos[c[0]][1]
+        r = math.hypot(mesh.pos[c[0]][0], mesh.pos[c[0]][2]); outward = (n[0] * mesh.pos[c[0]][0] + n[2] * mesh.pos[c[0]][2]) / (r or 1)
+        side = math.atan2(mesh.pos[c[0]][2], mesh.pos[c[0]][0])
+        if outward < -0.3: l = 0.45 + 0.35 * max(-1.0, y / 120)      # the inside, darker with depth
+        else: l = 0.62 + 0.20 * n[1] + 0.26 * max(0.0, math.cos(side - 1.1)) ** 3 + 0.12 * math.cos(side - 1.1)
+        l = max(0.0, min(1.0, l)); s = max(0.0, l - 0.72) / 0.28
+        return number[c[0]], rgb15((0.10 + 0.30 * l + 0.45 * s, 0.22 + 0.60 * l + 0.18 * s, 0.02 + 0.06 * l + 0.35 * s)), 0
+    tris = [tuple(corner(c, f) for c in f) for f in mesh.faces]
+    write("pipe", [game(mesh.pos[p]) for p in used], b"", 0, [((0, 0, 0), strips(tris))])
+
+
+os.makedirs(OUT, exist_ok=True)
+if __name__ == "__main__":
+    for w in WHAT:
+        t = time.time(); pipe() if w == "pipe" else character(w); print("%s took %d s" % (w, time.time() - t))
