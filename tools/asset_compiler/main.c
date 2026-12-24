@@ -405,8 +405,10 @@ static uint32_t append_bound_grid(ByteBuffer *b, const GridItem *g, int n, const
     for (size_t i = 0; i < best_blocks.len; i++)
         *(uint16_t *)vec_push(&packed) = VEC_AT(best_blocks, uint16_t, i);
     uint32_t at = buffer_append_aligned(b, &gg, sizeof gg);
-    ((GravityGrid *)(b->data + at))->cells = buffer_append_aligned(b, packed.data, packed.len * 2);
-    ((GravityGrid *)(b->data + at))->lists = buffer_append_aligned(b, lists.data, lists.len * 2);
+    uint32_t cells_at = buffer_append_aligned(b, packed.data, packed.len * 2);
+    uint32_t lists_at = buffer_append_aligned(b, lists.data, lists.len * 2);
+    ((GravityGrid *)(b->data + at))->cells = cells_at;
+    ((GravityGrid *)(b->data + at))->lists = lists_at;
     printf("  %s grid: %dx%dx%d cells of %d, %.1f per cell (longest %ld of %d), %zu list entries, "
            "blocks of %d^3: %zu -> %zu bytes\n", what, dims[0], dims[1], dims[2], 1 << shift,
            (double)total / (double)count_cells, longest, n, lists.len, 1 << best_bs, cells.len * 2,

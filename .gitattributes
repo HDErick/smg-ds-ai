@@ -1,0 +1,4 @@
+# The shell and Python scripts need LF line endings, also in a Windows checkout
+* text=auto eol=lf
+*.pak binary
+*.bin binary
