@@ -47,6 +47,7 @@ static const char* panel_controls(void){
 // Galaxy, mission and controls; redrawn only when one of them changes.
 static void panel_update(const char* report){
     static int shown_stage = -2, shown_mission, shown_scene, shown_stars;
+    if(ds_screen_taken()){ shown_stage = -2; g_panel_changed = true; }
     if(game_scene(g_game.scene)->full_res){
         shown_stage = -2;
         static DebugMenuImageKey key;
@@ -158,6 +159,7 @@ static void look_at_mario(void){
 
 static void progress_load(void){
     DsSave s;
+    save_assume(&(DsSave){.lives = g_game.lives});    // nothing to write until something changes
     if(!save_load(&s)) return;
     for(int i = 0; i < 8; i++) g_game.stars_collected[i] = s.stars[i];
     g_game.stars_total = s.stars_total;
@@ -180,11 +182,17 @@ static void progress_store(void){
 
 int main(void){
     ds_init();
+    ds_step("opening the game file");
     rom_init();
+    ds_step("3D hardware");
     gx_init();
+    ds_step("detailed models");
     gx_models_load();
+    ds_step("saved game");
     save_init();
+    ds_step("first level");
     game_init();
+    ds_step("progress");
     progress_load();
     if(FIRST_STAGE != STAGE_OBSERVATORY) game_load_stage(FIRST_STAGE, 0, FIRST_MISSION);
 
@@ -199,6 +207,7 @@ int main(void){
     const char* report = NULL;
     for(;;){
         rom_frame();
+        ds_step("game logic");
         uint32_t t0 = ds_ticks();
         KeyState keys = *(KeyState*)&g_keys;
         game_update_frame(dt, keys);
@@ -233,11 +242,20 @@ int main(void){
         }
 #endif
         uint32_t t1 = ds_ticks();
+        ds_step("drawing");
         g_display_full_res = game_scene(g_game.scene)->full_res;
         game_draw_frame(g_soft_frame);
         uint32_t t2 = ds_ticks();
+        ds_step("lower screen");
+        ds_started();
         panel_update(report);
+#ifdef CARD_TEST
+        void ds_card_started(void);
+        ds_card_started();
+#endif
+        ds_step("waiting for the screen");
         ds_wait_vblank();
+        ds_step("pictures and sound");
         screen_vblank();
         gx_vblank();
         hud_vblank();
@@ -261,6 +279,7 @@ int main(void){
         last += (t3 - last) & ~2047u;
         remainder = elapsed & 63;
         dt = fx_min(elapsed >> 6, FXC(1.0f / 8.0f));
+        ds_step("saving");
         progress_store();
         if(g_frame_had_load) rom_cache_grow(512 << 10);
         if(g_frame_had_load){

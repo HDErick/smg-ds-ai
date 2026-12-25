@@ -3,6 +3,7 @@
 #include <fat.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/iosupport.h>
 #include "ds.h"
 
 #define SAVE_NAME "fat:/smg-ds.sav"
@@ -28,7 +29,40 @@ static bool load(const char* name, DsSave* out) {
     return good;
 }
 
-bool save_init(void) { return g_ready = fatInitDefault(); }
+// --- every access to the card passes here: noted for the freeze report, and tried again when it fails ------------------
+extern volatile u32 g_card_busy, g_card_sector, g_card_count, g_card_reads, g_card_fails, g_card_since;
+#define CARD_TRIES 5
+#ifdef CARD_TEST
+void card_delay(u32 sectors);
+#else
+#define card_delay(n) ((void)0)
+#endif
+#ifdef CARD_BAD                         // test aid {read number, times}: that read fails so often
+#define card_bad(i) (g_card_reads == (const u32[]){CARD_BAD}[0] && (u32)(i) < (const u32[]){CARD_BAD}[1])
+#else
+#define card_bad(i) false
+#endif
+bool __real_blkDevReadSectors(BlkDevice dev, void* buffer, u32 first, u32 n);
+bool __real_blkDevWriteSectors(BlkDevice dev, const void* buffer, u32 first, u32 n);
+bool __wrap_blkDevReadSectors(BlkDevice dev, void* buffer, u32 first, u32 n) {
+    bool ok = false;
+    g_card_sector = first; g_card_count = n; g_card_since = ds_ticks(); g_card_busy = 1;
+    for (int i = 0; i < CARD_TRIES && !(ok = !card_bad(i) && __real_blkDevReadSectors(dev, buffer, first, n)); i++) g_card_fails++;
+    card_delay(n);
+    g_card_busy = 0; g_card_reads++;
+    return ok;
+}
+bool __wrap_blkDevWriteSectors(BlkDevice dev, const void* buffer, u32 first, u32 n) {
+    bool ok = false;
+    g_card_sector = first; g_card_count = n; g_card_since = ds_ticks(); g_card_busy = 2;
+    for (int i = 0; i < CARD_TRIES && !(ok = __real_blkDevWriteSectors(dev, buffer, first, n)); i++) g_card_fails++;
+    g_card_busy = 0;
+    return ok;
+}
+
+// The card was set up by rom_init. A second time would start its driver again while the game is being read from it.
+bool save_init(void) { return g_ready = FindDevice("fat:") >= 0; }
+void save_assume(const DsSave* data) { g_stored = *data; }
 bool save_ready(void) { return g_ready; }
 bool save_load(DsSave* out) { return g_ready && (load(SAVE_NAME, out) || load(SAVE_NEW, out)); }
 

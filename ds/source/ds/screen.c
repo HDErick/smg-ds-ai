@@ -29,17 +29,21 @@ void screen_init(void) {
     static u16 palette[256];
     memcpy(palette, game_palette, sizeof palette);
     palette[0] = 0;
-    for (int i = 0; i < 256; i++) BG_PALETTE[i] = BG_PALETTE_SUB[i] = palette[i];
+    for (int i = 0; i < 256; i++) BG_PALETTE[i] = palette[i];
 
-    videoSetModeSub(MODE_5_2D | DISPLAY_BG3_ACTIVE);
+    irqSet(IRQ_VBLANK, window_restart);
+    irqEnable(IRQ_VBLANK);
+}
+
+// The lower screen for the game's picture, at first and after ds_step's text
+static void panel_mode(void) {
+    videoSetModeSub(MODE_5_2D);
     vramSetBankH(VRAM_H_SUB_BG);
     vramSetBankI(VRAM_I_SUB_BG_0x06208000);
     REG_BG3CNT_SUB = BG_BMP8_256x256 | BG_BMP_BASE(0);
     REG_BG3PA_SUB = REG_BG3PD_SUB = 256; REG_BG3PB_SUB = REG_BG3PC_SUB = 0;
     REG_BG3X_SUB = REG_BG3Y_SUB = 0;
-    for (int i = 0; i < 256 * 192 / 2; i++) PANEL[i] = 0;
-    irqSet(IRQ_VBLANK, window_restart);
-    irqEnable(IRQ_VBLANK);
+    for (int i = 0; i < 256; i++) BG_PALETTE_SUB[i] = BG_PALETTE[i];
 }
 
 static u16 between(u16 a, u16 b) { return ((a & 0x7BDE) >> 1) + ((b & 0x7BDE) >> 1); }
@@ -95,6 +99,8 @@ void screen_window(const uint16_t* lines, bool sprites_outside) {
 }
 
 void screen_panel(const uint8_t* picture) {
+    bool text = !(REG_DISPCNT_SUB & DISPLAY_BG3_ACTIVE);
+    if (text) panel_mode();
     for (int y = 0; y < 192; y++) {
         int sy = y - 16; sy = sy < 0 ? 0 : sy > 159 ? 159 : sy;
         const u16* from = (const u16*)(picture + sy * 240);
@@ -103,6 +109,7 @@ void screen_panel(const uint8_t* picture) {
         for (int x = 0; x < 4; x++) { to[x] = left; to[124 + x] = right; }
         for (int x = 0; x < 120; x++) to[4 + x] = from[x];
     }
+    if (text) videoSetModeSub(MODE_5_2D | DISPLAY_BG3_ACTIVE);
 }
 
 // The table is read again for every picture, also when the game takes longer than one: hence an interrupt.

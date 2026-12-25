@@ -39,9 +39,9 @@ ${B}gcc $ARCH -c nitrofs/objects.s -o $O/objects.o -Wa,-Initrofs
 for f in abort fifo; do ${B}gcc $ARCH -c source/ds/$f.s -o $O/$f.o; done; ${B}gcc $ARCH -c ../src/math/fastmath.s -o $O/fastmath.o
 # tables of 4 KB and more go to the cartridge window, except those read for every object every frame
 ${B}objdump -h $O/game.o | awk '$2 ~ /^\.rodata\./ && $2 !~ /\.(actor_kinds|str1.*)$/ && length($3) == 8 && $3 >= "00001000" {print "*(" $2 ")"}' > $O/window_tables.ld
-${B}gcc $ARCH -specs=$D/calico/share/ds9.specs -T source/ds/smg.ld -L$O -L$D/calico/lib -L$D/libnds/lib -Wl,--gc-sections -Wl,--wrap=memcpy -Wl,-Map,$O/map.txt \
+${B}gcc $ARCH -specs=$D/calico/share/ds9.specs -T source/ds/smg.ld -L$O -L$D/calico/lib -L$D/libnds/lib -Wl,--gc-sections -Wl,--wrap=memcpy,--wrap=blkDevReadSectors,--wrap=blkDevWriteSectors -Wl,-Map,$O/map.txt \
     $O/{game,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects}.o build/assets.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
 [ $(${B}size -A $O/game.elf | awk '$1==".main"{print $2}') -lt 1300000 ] || { echo "tables ended up in RAM"; exit 1; }
 mkdir -p $O/fs/stages $O/fs/models; ${B}objcopy -O binary -j .window $O/game.elf $O/fs/rom.bin; cp nitrofs/stages/*.bin $O/fs/stages/; cp nitrofs/models/*.bin $O/fs/models/
-$D/tools/bin/ndstool -c $OUT.nds -9 $O/game.elf -7 $D/calico/bin/ds7_maine.elf -b $D/calico/share/nds-icon.bmp "SMG DS;work in progress;" -d $O/fs | tail -1
+$D/tools/bin/ndstool -c $OUT.nds -9 $O/game.elf -7 $D/calico/bin/ds7_maine.elf -b icon.bmp "SMG DS;work in progress;" -d $O/fs | tail -1
 ${B}size -A $O/game.elf | awk '$2>999{print $1,$2}' | grep -v debug | tr '\n' ' '; ls -la $OUT.nds

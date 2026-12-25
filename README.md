@@ -18,7 +18,8 @@ The DS port was written with an AI assistant (Claude), hence the name.
 
 ## Status
 
-- Every level loads and runs in **melonDS 1.1 in DS mode**. It has **not been tried on a real DS yet**.
+- Every level loads and runs in **melonDS 1.1 in DS mode**. It also **runs on a real DS**
+  from a flashcart (one tried so far). If the game stops, the lower screen shows where; a photo of that helps.
 - Not every level and boss has been played through.
 - Details, known problems and test options: [ds/ROADMAP.md](ds/ROADMAP.md)
 
@@ -99,7 +100,7 @@ unpacks and checks your disc, builds the GBA version, and converts everything fo
 
 ## 3. Play
 
-Open `ds/smg-ds.nds` in [melonDS](https://melonds.kuribo64.net) in **DS** mode, or copy it to a flashcart (not tried yet).
+Open `ds/smg-ds.nds` in [melonDS](https://melonds.kuribo64.net) in **DS** mode, or copy it to a flashcart (works on the one tried so far).
 
 Saving needs an SD card: on a flashcart it is there, in melonDS turn on **Config > Emu settings > DLDI > Enable DLDI**.
 Without one the game runs, but the lower screen says that nothing is saved.

@@ -31,7 +31,25 @@ static u32 g_size;
 RomSpot g_rom_spots[ROM_SPOTS];
 #endif
 
+#ifdef CARD_TEST
+// Test aid: {microseconds per command, per sector}: opens the game from the SD card as a flashcard does, with its delays.
+u32 g_card_commands, g_card_sectors;
+void card_delay(u32 n) {
+    static const u32 delay[] = {CARD_TEST};
+    u32 t = ds_ticks(), wait = (delay[0] + delay[1] * n) * 33;
+    while (ds_ticks() - t < wait);
+    g_card_commands++; g_card_sectors += n;
+#ifdef CARD_HANG                        // {command number}: the card never answers it
+    while (g_card_commands >= CARD_HANG) threadSleep(1000);
+#endif
+}
+#endif
+
 void rom_init(void) {
+#ifdef CARD_TEST
+    static char* arguments[] = {"fat:/" CARD_NAME, NULL};
+    g_envNdsArgvHeader->argv = arguments; g_envNdsArgvHeader->argc = 1;
+#endif
     if (!nitroFSInit(NULL)) ds_die("NitroFS failed");
     g_card = nitroromGetSelf();
     g_file = g_card ? nitroromResolvePath(g_card, NITROROM_ROOT_DIR, "rom.bin") : -1;
@@ -55,7 +73,7 @@ static void fetch(u8* to, u32 at) {
     g_ever[page >> 3] |= 1 << (page & 7);
 #endif
     u32 n = g_size - at < PAGE_BYTES ? (g_size - at + 3) & ~3u : PAGE_BYTES;
-    if (!nitroromReadFile(g_card, g_file, at, to, n)) ds_die("cartridge read failed at %08lx", at);
+    if (!nitroromReadFile(g_card, g_file, at, to, n)) ds_die("card read failed\nat %08lx", at);
 #ifdef STATS
     g_fetch_ticks += ds_ticks() - t;
 #endif

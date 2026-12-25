@@ -620,6 +620,8 @@ void gx_view(const int32_t eye[3], const int32_t front14[3], const int32_t up14[
     g_drawn_n = 0;
 }
 
+void gx_stuck(void) { ds_die("3D hardware stuck\nstatus %08lx control %04x\npolygons %d vertices %d", (u32)GFX_STATUS, GFX_CONTROL, GFX_POLYGON_RAM_USAGE, GFX_VERTEX_RAM_USAGE); }
+
 void gx_frame_end(void) {
     glScalef32(inttof32(16), inttof32(16), inttof32(16));
     for (int k = 0; k < BUCKETS; k++)      // nearest first, so an overflow only loses the distance
@@ -637,7 +639,7 @@ void gx_frame_end(void) {
             if (scroll && g_water < 31) glPolyFmt(SOLID);
         }
     STAT(4);
-    while (GFX_STATUS & BIT(27));
+    for (u32 t = ds_ticks(); GFX_STATUS & BIT(27);) if (ds_ticks() - t > 33514 * 500) gx_stuck();
     STAT(5);
     extern u32 g_stat_polys, g_stat_verts;
     g_stat_polys = GFX_POLYGON_RAM_USAGE; g_stat_verts = GFX_VERTEX_RAM_USAGE;

@@ -6,29 +6,106 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ds.h"
+#define BUILD_NAME __DATE__ " " __TIME__      // tells which build a photo shows
 
 uint16_t g_fake_io[0x200] ALIGN(4);
 u32 g_stat_polys, g_stat_verts, g_stat_cut, g_stat_over;
 uint32_t g_stat_parts[10];
 
+// --- text on the lower screen: start-up steps, errors, the freeze report ----------------------------------------------
+static bool g_text_on, g_starting = true, g_dead;
+static volatile bool g_taken;
+static const char* volatile g_step = "start";
+static volatile u32 g_steps;
+static Thread* g_main;
+static Thread g_watch;
+static u8 g_watch_stack[6144] ALIGN(8);
+volatile u32 g_card_busy, g_card_sector, g_card_count, g_card_reads, g_card_fails, g_card_since;    // save.c
+
+static void text_on(void) {
+    static PrintConsole con;
+    videoSetModeSub(MODE_0_2D);
+    vramSetBankH(VRAM_H_SUB_BG);
+    consoleInit(&con, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
+    g_text_on = true;
+}
+
+void ds_step(const char* name) {
+    g_step = name; g_steps++;
+    if (g_starting) iprintf("%s\n", name);
+    else if (g_text_on && !g_dead) { g_text_on = false; g_taken = true; }
+}
+void ds_started(void) { if (g_starting) { g_starting = g_text_on = false; g_taken = true; } }
+bool ds_screen_taken(void) { bool t = g_taken; g_taken = false; return t; }
+
+static int watch(void* unused) {
+    u32 seen = 0, still = 0;
+    for (;;) {
+        threadWaitForVBlank();
+        if (g_steps != seen) { seen = g_steps; still = 0; continue; }
+        if (g_dead || ++still % 300) continue;                      // 5 seconds, then every 5 seconds
+        if (!g_text_on || g_starting) text_on();
+        const u32* r = g_main->ctx.r;
+        iprintf("\x1b[2J\x1b[0;0HNOTHING HAPPENED FOR %lu SECONDS\nPlease take a photo of this.\n\n", still / 60);
+        iprintf("step: %s\n(number %lu)\n\n", g_step, seen);
+        iprintf("main %s\npc %08lx lr %08lx\nsp %08lx cpsr %08lx\n\n", g_main->status == ThrStatus_Running ? "running" : "waiting", r[15], r[14], r[13], g_main->ctx.psr);
+        iprintf("card %s\nsector %lu, %lu long\nreads %lu, failed %lu\nwaiting %lu ms\n", g_card_busy == 1 ? "READING" : g_card_busy ? "WRITING" : "idle",
+                g_card_sector, g_card_count, g_card_reads, g_card_fails, g_card_busy ? (ds_ticks() - g_card_since) / 33514 : 0);
+        iprintf("pages %lu, faults %lu\n\n3D status %08lx\npolygons %d\n", g_rom_misses, g_rom_faults, (u32)GFX_STATUS, GFX_POLYGON_RAM_USAGE);
+        const u32* s = (const u32*)(r[13] & ~3u);                   // return addresses are among these
+        extern const u8 __game_code_start[], __exidx_start[];
+        int n = 0;
+        for (; s < (u32*)0x2FF3E80 && (u32)s >= 0x2FF0000 && n < 9; s++)
+            if (*s - (u32)__game_code_start < (u32)(__exidx_start - __game_code_start)) iprintf("%08lx%s", *s, ++n % 3 ? " " : "\n");
+    }
+    return 0;
+}
+
 void ds_die(const char* format, ...) {
     va_list args;
     va_start(args, format);
-    static PrintConsole con;
-    videoSetModeSub(MODE_0_2D);
-    consoleInit(&con, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
-    printf("\x1b[2J\x1b[0;0HSTOPPED\n\n");
-    vprintf(format, args);
+    g_dead = true;
+    text_on();
+    iprintf("\x1b[2J\x1b[0;0HSTOPPED\n\n");
+    viprintf(format, args);
     va_end(args);
+    iprintf("\n\nstep: %s", g_step);
+    iprintf("\ncard reads %lu, failed %lu", g_card_reads, g_card_fails);
     for (;;) swiWaitForVBlank();
 }
 
+#ifdef DIRTY
+// Test aid: {seed}: leaves junk in all free memory, as a flashcard's menu does. An emulator starts with zeros.
+#include <unistd.h>
+static void make_dirty(void) {
+    extern char* fake_heap_end;
+    u32 x = DIRTY * 2654435769u + 1;
+#define JUNK (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
+    for (u32* p = (u32*)(((u32)sbrk(0) + 3) & ~3u); p < (u32*)fake_heap_end; p++) *p = JUNK;
+    for (u32* p = (u32*)0x2FF1000; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = JUNK;
+    vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankC(VRAM_C_LCD); vramSetBankD(VRAM_D_LCD); vramSetBankE(VRAM_E_LCD);
+    vramSetBankF(VRAM_F_LCD); vramSetBankG(VRAM_G_LCD); vramSetBankH(VRAM_H_LCD); vramSetBankI(VRAM_I_LCD);
+    for (u32* p = (u32*)0x06800000; p < (u32*)0x068A4000; p++) *p = JUNK;
+    for (u32* p = (u32*)0x05000000; p < (u32*)0x05000800; p++) *p = JUNK;
+    for (u32* p = (u32*)0x07000000; p < (u32*)0x07000800; p++) *p = JUNK;
+}
+#endif
+
 void ds_init(void) {
+#ifdef DIRTY
+    make_dirty();
+#endif
     screen_init();
 #ifdef STATS
     for (u32* p = (u32*)0x2FF1000; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = 0x57AC57AC;
 #endif
     cpuStartTiming(0);
+    text_on();
+    iprintf("SMG DS " BUILD_NAME "\n\n");
+    g_main = threadGetSelf();
+    threadPrepare(&g_watch, watch, NULL, g_watch_stack + sizeof g_watch_stack, 0x10);
+    threadAttachLocalStorage(&g_watch, NULL);
+    threadStart(&g_watch);
 }
 
 uint32_t ds_ticks(void) { return cpuGetTiming(); }
@@ -68,6 +145,15 @@ void ds_stats_slow(uint32_t logic, uint32_t draw) {
     if (frame > 60 && (frame & 31) > 3 && logic + draw > g_slow[least][1] + g_slow[least][2]) memcpy(g_slow[least], row, sizeof row);
 }
 
+#ifdef CARD_TEST
+u32 g_start_ticks, g_start_pages, g_start_commands, g_start_sectors;
+void ds_card_started(void) {
+    extern u32 g_card_commands, g_card_sectors;
+    if (g_start_ticks) return;
+    g_start_ticks = ds_ticks(); g_start_pages = g_rom_misses; g_start_commands = g_card_commands; g_start_sectors = g_card_sectors;
+}
+#endif
+
 // Every 32 frames: a new report, otherwise NULL.
 const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_t pos[3], int action) {
     static u32 frames, sum_logic, sum_draw, sum_total, worst, faults, misses, polys, verts;
@@ -87,6 +173,13 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
     t += siprintf(t, "view %ld fig %ld cull %ld send %ld gx %ld\npose %ld mesh %ld collect %ld stack %ld\n", (g_stat_parts[1] - g_stat_parts[0]) / 33 / frames, (g_stat_parts[2] - g_stat_parts[1]) / 33 / frames,
                   (g_stat_parts[3] - g_stat_parts[2]) / 33 / frames, (g_stat_parts[4] - g_stat_parts[3]) / 33 / frames, (g_stat_parts[5] - g_stat_parts[4]) / 33 / frames,
                   g_stat_parts[6] / 33 / frames, g_stat_parts[7] / 33 / frames, g_stat_parts[8] / 33 / frames, stack_used());
+#ifdef CARD_TEST
+    extern u32 g_card_commands, g_card_sectors, g_start_ticks, g_start_pages, g_start_commands, g_start_sectors;
+    static u32 commands, sectors;
+    t += siprintf(t, "start %lu ms: %lu pages, %lu reads, %lu sectors\nnow %lu reads, %lu sectors in 32 frames\n", g_start_ticks / 33514, g_start_pages,
+                  g_start_commands, g_start_sectors, g_card_commands - commands, g_card_sectors - sectors);
+    commands = g_card_commands; sectors = g_card_sectors;
+#endif
 #ifdef SLOW
     t = text;
     for (int i = 0; i < 8; i++)

@@ -4,7 +4,7 @@ Target: a **regular Nintendo DS** (4 MB RAM, 67 MHz ARM9), not DSi only.
 Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware
 instead of the GBA software renderer.
 
-Status words: **done** = built and checked in melonDS in DS mode. Nothing has been checked on a real DS yet.
+Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see step 4), where not everything has been checked.
 
 ## 0. Groundwork (done)
 
@@ -63,7 +63,16 @@ Status words: **done** = built and checked in melonDS in DS mode. Nothing has be
 ## 4. All levels, bosses, polish
 
 - [ ] Every level and boss played through
-- [ ] Checked on a real DS from a flashcart
+- [x] Runs on a real DS from a flashcart (one tried). First try (2026-12-24, one flashcart): black screen, the first second of the
+      Observatory music repeating. Not reproduced in melonDS, also not with the game read from a slow virtual SD card or
+      with memory full of junk. Changed after it: the card is set up only once, failed card accesses are
+      tried again, no save is written before something changes, the 3D command queue is never written to when full, and
+      the lower screen lists the start-up steps and reports where the game hangs (`ds_step`, `watch` in `system.c`)
+      Second try, with the freeze report: a picture with broken level geometry, then "3D hardware stuck" (status 08950100),
+      card reads all fine. `fifo_words` sent several commands with one `stm`, which the real hardware does not allow (one
+      command word per store instruction, says GBATEK); a polygon left incomplete then locks the 3D hardware up. melonDS
+      does not have that rule. Changed to one store per word, which costs up to 2 ms a frame. With that it works on the DS
+- [ ] Win the time back by sending each command word and its parameters with one `stm`
 - [x] Public fork, without any game assets: [smg-ds-ai](https://github.com/HDErick/smg-ds-ai)
 
 ## Measured: how close each level is to the DS limits

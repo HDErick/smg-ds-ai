@@ -93,11 +93,17 @@ typedef struct { uint32_t stars[8]; int32_t stars_total, lives, star_bits, coins
 bool save_init(void);                  // false: no SD card this program can write to
 bool save_ready(void);
 bool save_load(DsSave* out);
+void save_assume(const DsSave* data);  // this is what the card holds, or how a game starts
 void save_store(const DsSave* data);   // writes only when something changed
 
 // --- system (system.c) ------------------------------------------------------------------------------------------------
 extern uint16_t g_fake_io[0x200];      // GBA registers the game writes to; the DS side reads what it needs from here
 void ds_init(void);
+// Freeze report: ds_step names what comes next. While starting, the steps are listed on the lower screen. When none follows
+// for some seconds, a second thread writes there where the game hangs and what the card and the 3D hardware are doing.
+void ds_step(const char* name);
+void ds_started(void);                 // the first frame is complete: from now on the game has the lower screen
+bool ds_screen_taken(void);            // once after a report, when the game goes on: the lower screen needs drawing again
 uint32_t ds_ticks(void);
 extern uint32_t g_stat_parts[10];                                 // STATS: time per step of drawing
 #ifdef STATS
