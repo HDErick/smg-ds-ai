@@ -1,5 +1,6 @@
 """Converts levels from a locally built smg-gba ROM into DS display lists, 4bpp textures and a culling tree.
-usage: convert.py <galaxy.gba> <symbols from nm> <output dir> <light tool> [stages]"""
+usage: convert.py <galaxy.gba> <symbols from nm> <output dir> <light tool> [stages]
+Levels that are not in the GBA ROM come from build/galaxies, where galaxy.py puts them."""
 import array, collections, os, struct, sys, zlib
 import light
 
@@ -347,7 +348,7 @@ class Mesh:
 def convert_mesh(m, textures, means, scrolls):
     rom, base, h, far = m.rom, m.base, m.h, m.far
     record = None
-    if far and struct.unpack_from("<H", rom, base + 186)[0] & 8:
+    if far and base and struct.unpack_from("<H", rom, base + 186)[0] & 8:      # only the GBA build has this list
         table = struct.unpack_from("<I", rom, base + h["tex"] - 8)[0] - GAME_BASE
         record = struct.unpack_from("<%dI" % h["tex_n"], rom, table)
     lists, first_segment, segments, drawn, sent = Lists(), [], [], 0, 0
@@ -433,17 +434,23 @@ def main():
     sym = {p[2]: int(p[0], 16) - GAME_BASE for p in map(str.split, open(sys.argv[2])) if len(p) == 3}
     out, tool = sys.argv[3], sys.argv[4]; os.makedirs(out, exist_ok=True)
     for name in sys.argv[5:] or STAGES:
-        folder = os.path.join(os.path.dirname(sys.argv[1]), "constructed", "assets", "stages", name)
+        own = name not in STAGES; made = os.path.join(os.environ.get("G") or os.path.join(os.path.dirname(sys.argv[2]), "galaxies"), name)          # by galaxy.py
+        folder = os.path.join(made, "assets", "stages", name) if own else os.path.join(os.path.dirname(sys.argv[1]), "constructed", "assets", "stages", name)
         textures, scrolls = Textures(folder), []
-        near = Mesh(rom, sym["stage_" + name], folder, name, False)
-        far = Mesh(rom, sym["stage_%s_far" % name], folder, name + "_far", True) if "stage_%s_far" % name in sym else None
+        if own:
+            blobs = [os.path.join(made, "bin", "stage_%s%s.bin" % (name, end)) for end in ("", "_far")]
+            near, far = [Mesh(open(b, "rb").read(), 0, folder, name + end, end != "") if os.path.exists(b) else None for b, end in zip(blobs, ("", "_far"))]
+        else:
+            near = Mesh(rom, sym["stage_" + name], folder, name, False)
+            far = Mesh(rom, sym["stage_%s_far" % name], folder, name + "_far", True) if "stage_%s_far" % name in sym else None
         for over, under in FILL.get(name, {}).items(): textures.fill[near.names[over]] = near.names[under]
-        source = light.sources(name)
+        source = light.stored(os.path.join(made, "light.bin")) if own else light.sources(name)
         for m in (near, far):
             if m: m.fit(tool, os.path.join(out, "light_" + name), source)
         means = light_means(near, textures)
-        near.refine(int(len(near.faces) * MORE.get(name, 0.3)), means)
-        near.fit(tool, os.path.join(out, "light_" + name), source); means = light_means(near, textures)
+        if not own:                 # reduce.c keeps corners where the light changes, so those are fine as they are
+            near.refine(int(len(near.faces) * MORE.get(name, 0.3)), means)
+            near.fit(tool, os.path.join(out, "light_" + name), source); means = light_means(near, textures)
         near_parts, drawn, sent = convert_mesh(near, textures, means, scrolls)
         far_parts = convert_mesh(far, textures, means, scrolls)[0] if far else [b""] * 4
         if len(scrolls) > 4: sys.exit("too many scrolling speeds")

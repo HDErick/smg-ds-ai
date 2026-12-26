@@ -16,9 +16,10 @@ static DsSave files[SAVE_FILES];
 static const DsSave* save_file(int i){ return &files[i]; }
 static void save_store(int i, const DsSave* d){ files[i] = *d; }
 typedef struct KeyState KeyState;
-enum { GALAXY_HONEYHIVE, GALAXY_GOODEGG, GALAXY_BEACHBOWL, GALAXY_FREEZEFLAME, GALAXY_DEEPDARK, GALAXY_GUSTYGARDEN, GALAXY_BUOYBASE, GALAXY_COUNT };
+enum { GALAXY_HONEYHIVE, GALAXY_GOODEGG, GALAXY_BEACHBOWL, GALAXY_FREEZEFLAME, GALAXY_DEEPDARK, GALAXY_GUSTYGARDEN, GALAXY_BUOYBASE,
+       GALAXY_HURRYSCURRY, GALAXY_COUNT };
 enum { STAGE_OBSERVATORY, SCENE_PLAY = 0, SFX_MENU_OPEN = 0, DEBUG_MUSIC = 64, DEBUG_SOUND = 128, CAMERA_ZOOM_COUNT = 4 };
-static struct { uint32_t tick, stars_collected[8]; int stars_total, lives, star_bits, coins, stage_index, scene, stage_tick, camera, camera_zoom; } g_game;
+static struct { uint32_t tick, stars_collected[48]; int stars_total, lives, star_bits, coins, stage_index, scene, stage_tick, camera, camera_zoom; } g_game;
 static int fx_max(int a, int b){ return a > b ? a : b; }
 static uint16_t g_debug_options;
 static bool g_frame_had_load;
@@ -32,8 +33,8 @@ static void hud_reset_counters(void* g){}
 #include "../source/game/game/progress.h"
 #include "../source/game/game/progress.c"
 
-static const int missions[GALAXY_COUNT] = {6, 6, 6, 6, 6, 6, 2};
-static const int hidden_in[GALAXY_COUNT] = {1, 1, 3, 1, 1, 3, 1};         // the first mission that has the galaxy's hidden star
+static const int missions[GALAXY_COUNT] = {6, 6, 6, 6, 6, 6, 2, 1};
+static const int hidden_in[GALAXY_COUNT] = {1, 1, 3, 1, 1, 3, 1, 9};      // the first mission that has the galaxy's hidden star, 9 = none
 
 int main(void){
     int games = 20000, most = 0, commonest = 0;
@@ -43,7 +44,7 @@ int main(void){
         memset(files, 0, sizeof files);
         progress_open(0);
         bool skips_hidden = k % 3 == 1, skips_comets = k % 3 == 2;        // some players never look for those
-        int step = 0, all = 38, goal = skips_hidden ? 31 : skips_comets ? 26 : all;
+        int step = 0, all = 39, goal = skips_hidden ? 32 : skips_comets ? 27 : all;
         for(; g_game.stars_total < goal; step++){
             if(step > 5000){ printf("game %d is stuck at %d stars\n", k, g_game.stars_total); return 1; }
             struct { int galaxy, star; } can[64];
@@ -55,7 +56,7 @@ int main(void){
                     if(!skips_comets){ can[n].galaxy = g; can[n++].star = comet; }
                     continue;
                 }
-                int normal = missions[g] == 2 ? 1 : 3, upto = 1;
+                int normal = missions[g] <= 2 ? 1 : 3, upto = 1;
                 while(upto < normal && g_game.stars_collected[g] >> upto & 1) upto++;
                 for(int m = 1; m <= upto; m++){ can[n].galaxy = g; can[n++].star = m; }
                 if(!skips_hidden && hidden_in[g] <= upto){ can[n].galaxy = g; can[n++].star = missions[g]; }

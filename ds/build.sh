@@ -12,12 +12,21 @@ done
 finish(){ for j in $(jobs -p); do wait $j; done; }     # stops the build if one of them failed
 GBA=../build; OUT=${OUT:-smg-ds}; O=build/$OUT; mkdir -p build nitrofs/stages $O; rm -f $OUT.nds
 [ build/light -nt tools/light.c ] || ${HOSTCC:-cc} -std=c11 -O2 -o build/light tools/light.c -lm
-L=nitrofs/stages/goodegg.bin
+L=nitrofs/stages/goodegg.bin; [ -f build/symbols.txt ] || rm -f $L
 if [ ! -f $L ] || [ $GBA/galaxy.gba -nt $L ] || [ tools/convert.py -nt $L ] || [ tools/light.py -nt $L ] || [ build/light -nt $L ]; then
     ${B}nm $GBA/game.elf > build/symbols.txt
     for s in observatory honeyhive goodegg honeyhive_tower beachbowl freezeflame buoybase deepdark gustygarden astrodome; do
         python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s & done; finish
 fi
+# the levels that only the DS version has (galaxies.json; to try others: GALAXIES=other list, G=other folder below build)
+export G=${G:-build/galaxies}; LIST=${GALAXIES:-galaxies.json}; LEVELS=$(python3 -B tools/galaxy.py .. --names)
+[ build/reduce -nt tools/reduce.c ] || ${HOSTCC:-cc} -std=c11 -O2 -o build/reduce tools/reduce.c -lm
+newer(){ [ -f $1 ] || return 0; local t=$1; shift; for f; do [ $f -nt $t ] && return 0; done; return 1; }
+for s in $LEVELS --figures; do
+    if newer $G/$s.done $LIST tools/galaxy.py tools/light.py build/reduce $GBA/galaxy.gba; then
+        (python3 -B tools/galaxy.py .. $G $s $DISC > $G/$s.txt; [ $s = --figures ] || python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s; touch $G/$s.done) &
+    fi; done; finish
+newer $G/gen/galaxies.s $LIST tools/tables.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
 mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and their animations
 for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck"; do
     for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
@@ -33,19 +42,20 @@ rm -rf $O/src; cp -r ../src $O/src; cp -r source/game/. $O/src/
 sed '/^int main(void){/,$d' $O/src/game/game.c > $O/game.c; mv $O/game.c $O/src/game/game.c     # the GBA main loop: ds_loop.c replaces it
 python3 -B tools/patch_game.py $O/src
 echo '#include "ds_loop.c"' >> $O/src/main.c
-INC="-I$O/src -Isource -I$GBA/assets -I$GBA/constructed/src"
+INC="-I$G/gen -I$G/gen/ui -I$O/src -Isource -I$GBA/assets -I$GBA/constructed/src"
 for d in actors game graphics player ui world; do INC="$INC -I$GBA/constructed/src/$d -I$O/src/$d"; done
 # ARM code: as small as Thumb at -Os, faster on 64-bit products, and what tools/keep_base.py expects
 (${B}gcc $FLAGS -marm -Os -ffixed-r9 -fno-jump-tables -fwrapv -ffp-contract=off -fno-strict-aliasing -w $INC -S $O/src/main.c -o $O/game.s
  python3 -B tools/keep_base.py $O/game.s $O/game_kept.s $O/game.o ${B}gcc $ARCH -marm) &
-for f in rom render screen sound save system; do ${B}gcc $FLAGS -Wall -I../src -D__NDS__ -DARM9 -I$D/libnds/include -I$D/calico/include -c source/ds/$f.c -o $O/$f.o & done
+for f in rom render screen sound save system; do ${B}gcc $FLAGS -Wall -I../src -I$G/gen -D__NDS__ -DARM9 -I$D/libnds/include -I$D/calico/include -c source/ds/$f.c -o $O/$f.o & done
 finish
 for f in objects title; do ${B}gcc $ARCH -c nitrofs/$f.s -o $O/$f.o -Wa,-Initrofs; done
+${B}gcc $ARCH -c $G/gen/galaxies.s -o $O/galaxies.o -Wa,-Ibuild
 for f in abort fifo; do ${B}gcc $ARCH -c source/ds/$f.s -o $O/$f.o; done; ${B}gcc $ARCH -c ../src/math/fastmath.s -o $O/fastmath.o
 # tables of 4 KB and more go to the cartridge window, except those read for every object every frame
 ${B}objdump -h $O/game.o | awk '$2 ~ /^\.rodata\./ && $2 !~ /\.(actor_kinds|str1.*)$/ && length($3) == 8 && $3 >= "00001000" {print "*(" $2 ")"}' > $O/window_tables.ld
 ${B}gcc $ARCH -specs=$D/calico/share/ds9.specs -T source/ds/smg.ld -L$O -L$D/calico/lib -L$D/libnds/lib -Wl,--gc-sections -Wl,--wrap=memcpy,--wrap=blkDevReadSectors,--wrap=blkDevWriteSectors -Wl,-Map,$O/map.txt \
-    $O/{game,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects,title}.o build/assets.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
+    $O/{game,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects,title}.o build/assets.o $O/galaxies.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
 [ $(${B}size -A $O/game.elf | awk '$1==".main"{print $2}') -lt 1300000 ] || { echo "tables ended up in RAM"; exit 1; }
 mkdir -p $O/fs/stages $O/fs/models; ${B}objcopy -O binary -j .window $O/game.elf $O/fs/rom.bin; cp nitrofs/stages/*.bin $O/fs/stages/; cp nitrofs/models/*.bin $O/fs/models/
 $D/tools/bin/ndstool -c $OUT.nds -9 $O/game.elf -7 $D/calico/bin/ds7_maine.elf -b icon.bmp "SMG DS;work in progress;" -d $O/fs | tail -1

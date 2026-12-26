@@ -137,6 +137,21 @@ Without one the game runs, but the lower screen says that nothing is saved.
 - `ds/tools/light.py`, `ds/tools/light.c`: the light and shadows painted on the original levels, carried over to the DS ones
 - `ds/tools/hires.py`, `ds/tools/objects.py`: the more detailed characters, objects and enemies, from your disc
 
+- `ds/tools/galaxy.py`, `ds/tools/reduce.c`, `ds/tools/tables.py`: galaxies that the GBA version does not have, from your disc, with their polygons reduced automatically
+- `ds/galaxies.json`: the list of those galaxies
+
+### Adding a galaxy
+
+1. See what the engine is missing for it. `DISC` is a folder with the unpacked files of your disc:
+
+       cd ds
+       python3 tools/galaxy.py .. --report IceVolcanoGalaxy $DISC
+
+2. Add it under `levels` in `ds/galaxies.json`: `galaxy` (its name on the disc), `music`, `sky`, and the number of triangles
+   `near` and `far` (up to about 12000 and 1500). New kinds of objects need code in `ds/source/game/actors/objects/`.
+3. Build with `DISC=$DISC bash build.sh`. Each level's `.txt` in `ds/build/galaxies/` says how many triangles are left and how far they are off.
+4. Add the lines of `python3 tools/galaxy.py .. --sources $DISC` to `asset_construction/ds/sources.txt`. From then on `make ds` does it without `DISC`.
+
 ## Credits
 
 - [TobiasFriedly](https://github.com/TobiasFriedly/smg-gba): smg-gba, the game this port is built on

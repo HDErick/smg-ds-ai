@@ -322,6 +322,12 @@ int main(void){
 #endif
         g_frame_had_load = false;
         report = ds_stats(t1 - t0, t2 - t1, t3 - t0, &g_game.player.figure.position.x, g_game.player.action);
+#ifdef SAMPLE
+        const char* ds_sample_report(void);
+        static const char* samples;
+        if(report && frame % (32 * 14) < 32) samples = ds_sample_report();
+        if(report && samples) report = samples;
+#endif
         frame++;
     }
 }

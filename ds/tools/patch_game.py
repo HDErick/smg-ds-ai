@@ -590,3 +590,63 @@ edit("actors/objects/valves.c", ("    return &ffv_pose_dictionary[id];\n", """  
     rom_read(pose, &ffv_pose_dictionary[id], sizeof *pose);
     return pose;
 """))
+
+# --- the levels made by galaxy.py: tables.py wrote galaxies_gen.h ----------------------------------------------------------
+edit("main.c",
+     ('#include "assets_gen.h"\n', '#include "assets_gen.h"\n#include "galaxies_gen.h"\n'),
+     ('#include "actors/objects/coin_block.h"\n', '#include "actors/objects/coin_block.h"\n#include "actors/objects/new_objects.h"\n'),
+     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "actors/objects/new_objects.c"\n'))
+edit("game/game.h",
+     ("    uint8_t name_art;", "    uint16_t name_art;"), ("    uint8_t mission_arts[6];", "    uint16_t mission_arts[6];"), ("    uint8_t plate_art;", "    uint16_t plate_art;"),
+     ("    GALAXY_COUNT\n", "    GALAXY_OF_GBA,\n    GALAXY_COUNT = GALAXY_OF_GBA + NEW_GALAXY_COUNT\n"))
+edit("game/state.h", ("stars_collected[8]", "stars_collected[48]"))
+edit("game/game.c", ("};\n_Static_assert(sizeof(g_game.stars_collected)", "    NEW_GALAXIES\n};\n_Static_assert(sizeof(g_game.stars_collected)"))
+edit("game/scenario_select.c",
+     ("};\nstatic const uint8_t ss_galaxy_art[GALAXY_COUNT] = {", "    NEW_MISSIONS\n};\nstatic const uint16_t ss_galaxy_art[GALAXY_COUNT] = {"),
+     ("};\nstatic const uint8_t ss_scenario_art[GALAXY_COUNT] = {", "    NEW_NAMES\n};\nstatic const uint16_t ss_scenario_art[GALAXY_COUNT] = {"),
+     ("[GALAXY_BUOYBASE] = SS_ART_S_BUOYBASE_1,\n", "[GALAXY_BUOYBASE] = SS_ART_S_BUOYBASE_1,\n    NEW_SCENARIOS\n"),
+     ("    int8_t slot_art[SS_SLOT_COUNT];", "    int16_t slot_art[SS_SLOT_COUNT];"), ("g_ss.slot_art[a->slot] = (int8_t)art;", "g_ss.slot_art[a->slot] = (int16_t)art;"))
+edit("game/level.c",
+     ("static const LevelHooks* const level_table[STAGE_COUNT] = {", "NEW_HOOKS\nstatic const LevelHooks* const level_table[STAGE_COUNT] = {"),
+     ("[STAGE_ASTRODOME] = &astro_dome_level,\n", "[STAGE_ASTRODOME] = &astro_dome_level,\n    NEW_LEVELS\n"))
+edit("cutscenes/scenario_intro.c", ("    int8_t camera;", "    int16_t camera;"), ("g_intro.camera = (int8_t)i;", "g_intro.camera = (int16_t)i;"))
+edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT] = {\n", """static const ActorKind actor_kinds[OBJ_TYPE_COUNT] = {
+    [OBJ_NOTEFAIRY] = {figure_note_red, 64, 0, 0, 0, .init = note_fairy_init, .think = note_fairy_think, .hidden = note_fairy_hidden},
+    [OBJ_BLACKHOLE] = {figure_blackhole, 64, 0, 0, 1, .flags = KIND_OWN_SCALE | KIND_NO_POINTER | KIND_EXTENT_IN_RANGE,
+                       .init = black_hole_init, .think = black_hole_think, .draw_extent = black_hole_extent},
+    [OBJ_TIMERCOINBLOCK] = {figure_coinblock, 64, FX(0), FX(0), 0, .init = timer_coin_block_init, .think = timer_coin_block_think},
+"""))
+edit("actors/actors.c",
+     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
+     ("mario_link_reset, fluff_reset,\n", "mario_link_reset, fluff_reset, new_objects_reset,\n"),
+     ("    plant_extra_figures();\n}", "    plant_extra_figures();\n    new_objects_figures(view);\n}"))
+# more objects at once, and more of them drawn where galaxies.json asks for it ("figures")
+edit("actors/actors.h", ("#define MAX_ACTORS 96", "#define MAX_ACTORS 128"))
+edit("game/state.h", ("#define MAX_FIGURES 40", "#define MAX_FIGURES 72"), ("#define VIEW_MAX_ACTORS   24", "#define VIEW_MAX_ACTORS   48"))
+edit("game/state.c", ("false, VIEW_MAX_ACTORS, 12000", "false, 24, 12000"))
+edit("actors/actors.c",
+     ("    const int base_drawn = mode->actors;\n    const int max_drawn = fx_min(base_drawn + mode->actors_extra, VIEW_MAX_ACTORS);\n",
+      "    const int base_drawn = NEW_FIGURES(game->stage_index), max_drawn = base_drawn;\n    _Static_assert(NEW_FIGURES_MOST <= VIEW_MAX_ACTORS, \"figures in galaxies.json\");\n"),
+     ("        if(n_near < VIEW_MAX_ACTORS){\n", "        if(n_near < max_drawn){\n"),
+     ("            if(near_d[VIEW_MAX_ACTORS - 1] <= dist) continue;\n            k = VIEW_MAX_ACTORS - 1;\n",
+      "            if(near_d[max_drawn - 1] <= dist) continue;\n            k = max_drawn - 1;\n"))
+# room for as many solid tiles as Hurry-Scurry's planet has; tiles that stand still cost next to nothing
+edit("world/collision.h", ("#define COL_DYN_MAX  192", "#define COL_DYN_MAX  1024"), ("#define COL_DYN_SETS 24", "#define COL_DYN_SETS 128"))
+edit("actors/platforms/collapse_plane.c",
+     ("static void collapse_think(Actor* a){\n", """static bool collapse_placed(const Actor* a){
+    int s = a->value;
+    if(s < 0 || s >= g_col_dyn_sets_used || g_movers[s].key != a->stage_index || g_movers[s].tris != kcl_collapseplane || !g_movers[s].placed) return false;
+    g_movers[s].used_tick = g_game.tick;
+    return true;
+}
+static bool collapse_under_mario(const Actor* a){
+    v3 d = v3_sub(a->position, g_game.player.figure.position);
+    return fx_abs(d.x) < FX(600) && fx_abs(d.y) < FX(600) && fx_abs(d.z) < FX(600) && mover_carries_mario(a->value);
+}
+
+static void collapse_think(Actor* a){
+"""),
+     ("    case CP_WAIT:\n        mappart_place_kcl(", "    case CP_WAIT:\n        if(!collapse_placed(a)) mappart_place_kcl("),
+     ("        if(a->value >= 0 && mover_carries_mario(a->value)) actor", "        if(a->value >= 0 && collapse_under_mario(a)) actor"),
+     ("        int time = actor_arg_or(a, 0, 140);\n        mappart_place_kcl(", "        int time = actor_arg_or(a, 0, 140);\n        if(!collapse_placed(a)) mappart_place_kcl("))
+edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_NOTEFAIRY:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))

@@ -1,4 +1,4 @@
-// Cartridge window: 32 MB of addresses backed by nitro:/rom.bin through a cache of 4 KB pages.
+// Cartridge window: 64 MB of addresses backed by nitro:/rom.bin through a cache of 4 KB pages.
 #include <nds.h>
 #include <filesystem.h>
 #include <malloc.h>

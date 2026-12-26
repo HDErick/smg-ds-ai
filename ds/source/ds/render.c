@@ -28,10 +28,11 @@ typedef struct { u32 first; u16 words; u8 missions, kind; } Segment;   // kind: 
 // cut: least distance of full detail, 1.0 = 1024; gx_tune extends it while the hardware keeps up
 // water: opacity of moving surfaces, 31 = solid
 #define CUT_MOST 14000
+#include "levels_gen.h"           // NEW_LEVELS, by tools/tables.py
 static const struct { const char* name; s16 cut; u8 water; } stages[] = {
     {"observatory", 3500, 31}, {"honeyhive", 3500, 24}, {"goodegg", 3500, 31}, {"honeyhive_tower", 3500, 24},
     {"beachbowl", 2000, 20}, {"freezeflame", 3500, 31}, {"buoybase", 3500, 31}, {"deepdark", 2000, 31},
-    {"gustygarden", 3500, 31}, {"astrodome", 3500, 31}, {NULL, 0, 0}};
+    {"gustygarden", 3500, 31}, {"astrodome", 3500, 31}, NEW_LEVELS {NULL, 0, 0}};
 
 static u8* g_file;
 static const Level* g_level;

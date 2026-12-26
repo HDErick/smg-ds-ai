@@ -14,7 +14,7 @@ MEMORY {
 	itcm    : ORIGIN = 0x1ff8020, LENGTH = 0x7fe0   /* ITCM (minus vectors) */
 	main    : ORIGIN = 0x2001000, LENGTH = 0xf7f000 /* Main RAM (usable area for ARM9) */
 	dtcm    : ORIGIN = 0x2ff0000, LENGTH = 0x3e80   /* DTCM (minus stacks/reserved BIOS memory) */
-	window  : ORIGIN = 0x8000000, LENGTH = 32M      /* Cartridge window: nitro:/rom.bin (see rom.c) */
+	window  : ORIGIN = 0x8000000, LENGTH = 64M      /* Cartridge window: nitro:/rom.bin (see rom.c) */
 	dldi    : ORIGIN = 0x380b000, LENGTH = 0x4000   /* DLDI (on ARM7 WRAM) */
 	stub    : ORIGIN = 0xe000000, LENGTH = 0x4000   /* Fake bootstub memory */
 

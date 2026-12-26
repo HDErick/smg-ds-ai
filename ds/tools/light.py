@@ -96,6 +96,12 @@ def sources(stage):
     return out
 
 
+def stored(path):
+    """The same, as galaxy.py wrote it"""
+    with open(path, "rb") as f: rows = struct.iter_unpack("<18f32s", f.read())
+    return [([r[0:3], r[3:6], r[6:9]], [r[9:12], r[12:15], r[15:18]], r[18].rstrip(b"\0").decode()) for r in rows]
+
+
 def fit(tool, scratch, source, faces, classes, reach):
     """faces: (three points, three classes, texture name). Returns the light of each class as (r, g, b, weight), how far
     the original surface lies above the middle of each side of the faces, and the light missing there as (sum, weight)."""

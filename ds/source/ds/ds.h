@@ -9,7 +9,7 @@
 // Reading them directly works (the data abort handler fetches the page and completes the load) but costs a few
 // hundred cycles per load, so anything read in a loop goes through rom_read into RAM first.
 #define ROM_WINDOW 0x08000000u
-#define ROM_WINDOW_SIZE 0x02000000u
+#define ROM_WINDOW_SIZE 0x04000000u       // twice the GBA's: the DS maps nothing there either
 static inline bool rom_is(const void* p) { return (uint32_t)p - ROM_WINDOW < ROM_WINDOW_SIZE; }
 void rom_init(void);
 void rom_cache_grow(uint32_t reserve);
