@@ -91,9 +91,14 @@ static void panel_update(const char* report){
     if(title) debug_text((uint16_t*)g_soft_frame, 12, 21, title, blue, 236);
 #ifdef STATS
 #ifdef BOSS_BOT
-    char first[160];                 // three lines of the report, then what the bot saw
+#ifdef PROFILE
+#define REPORT_LINES 9
+#else
+#define REPORT_LINES 4
+#endif
+    char first[420];                 // the first lines of the report, then what the bot saw
     int n = 0;
-    for(int lines = 0; report[n] && n < 159 && (lines += report[n] == '\n') < 3; n++) first[n] = report[n];
+    for(int lines = 0; report[n] && n < 419 && (lines += report[n] == '\n') < REPORT_LINES; n++) first[n] = report[n];
     first[n] = 0;
 #ifdef SAMPLE
     first[42] = 0;
@@ -105,8 +110,8 @@ static void panel_update(const char* report){
     const char* ds_sample_report(void);
     if(++turn % 16 == 0) samples = ds_sample_report();      // a new list every 8 seconds
     panel_lines(4, 46, samples, white);
-#else
-    panel_lines(4, 70, g_bot.log, white);
+#elif !defined PROFILE
+    panel_lines(4, 88, g_bot.log, white);
 #endif
 #else
     panel_lines(4, 44, report, white);

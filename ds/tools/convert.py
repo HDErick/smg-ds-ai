@@ -1,6 +1,7 @@
 """Converts levels from a locally built smg-gba ROM into DS display lists, 4bpp textures and a culling tree.
-usage: convert.py <galaxy.gba> <symbols from nm> <output dir>"""
-import array, collections, os, struct, sys
+usage: convert.py <galaxy.gba> <symbols from nm> <output dir> <light tool> [stages]"""
+import array, collections, os, struct, sys, zlib
+import light
 
 STAGES = "observatory honeyhive goodegg honeyhive_tower beachbowl freezeflame buoybase deepdark gustygarden astrodome".split()
 # See-through textures laid over plain ground that the source data leaves out: {texture: what to put under it}
@@ -11,6 +12,17 @@ F = ("points_n tris_n tex_n chunk_n leaf_n lt_n rank_n points tris tex chunks lt
 GAME_BASE = 0x8000000
 FIFO_COLOR, FIFO_TEXCOORD, FIFO_VTX16, FIFO_TEX, FIFO_PLTT, FIFO_BEGIN = 0x20, 0x22, 0x23, 0x2A, 0x2B, 0x40
 FIFO_XY, FIFO_XZ, FIFO_YZ, FIFO_DIFF = 0x25, 0x26, 0x27, 0x28
+
+
+WATER_TINT = 0.08, 0.42, 0.65
+
+
+# How many triangles a level may get more: these fill the memory or the frame already
+MORE = {"goodegg": 0.15, "freezeflame": 0.2, "buoybase": 0.0}
+
+
+def single(v): return struct.unpack("f", struct.pack("f", v))[0]          # rounds as the asset compiler does
+def colour15(c): return sum(min(int(v * 31 + 0.5), 31) << 5 * k for k, v in enumerate(c))
 
 
 class Lists:
@@ -32,12 +44,53 @@ class Lists:
         self.words.extend(self.args); self.cmds = []; self.args = []
 
 
-class Textures:
-    def __init__(self, rom, palette):
-        self.rom, self.pal, self.ids, self.texels, self.palettes = rom, palette, {}, bytearray(), bytearray()
-        self.tints, self.fill = {}, {}
+def read_png(path):
+    """[(r, g, b, a)] of an 8-bit picture, top row first, and its size"""
+    b = open(path, "rb").read(); at, body, plte, trns = 8, b"", b"", b""
+    while at < len(b):
+        n, kind = struct.unpack_from(">I4s", b, at); chunk = b[at + 8:at + 8 + n]; at += 12 + n
+        if kind == b"IHDR": w, h, depth, form = struct.unpack_from(">2I2B", chunk)
+        elif kind == b"IDAT": body += chunk
+        elif kind == b"PLTE": plte = chunk
+        elif kind == b"tRNS": trns = chunk
+    size = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[form]
+    if depth != 8: sys.exit("%s: %d bits per channel" % (path, depth))
+    raw, out, last = zlib.decompress(body), [], bytes(w * size)
+    for y in range(h):
+        how, row = raw[y * (w * size + 1)], bytearray(raw[y * (w * size + 1) + 1:(y + 1) * (w * size + 1)])
+        for i in range(len(row)):
+            a, u, c = row[i - size] if i >= size else 0, last[i], last[i - size] if i >= size else 0
+            if how == 4: g = a + u - c; add = min((abs(g - a), 0, a), (abs(g - u), 1, u), (abs(g - c), 2, c))[2]
+            else: add = (0, a, u, a + u >> 1)[how]
+            row[i] = row[i] + add & 255
+        last = bytes(row)
+        for x in range(w):
+            p = row[x * size:(x + 1) * size]
+            if form == 3: p = tuple(plte[3 * p[0]:3 * p[0] + 3]) + (trns[p[0]] if p[0] < len(trns) else 255,)
+            elif form in (0, 4): p = (p[0],) * 3 + (p[1] if size == 2 else 255,)
+            out.append(tuple(p) if len(p) == 4 else tuple(p) + (255,))
+    return out, w, h
 
-    def raw(self, address): return self.rom[address - GAME_BASE:address - GAME_BASE + 1024]
+
+class Textures:
+    """Pictures of 32x32 in 15 colours, made from the ones the level was built from"""
+    def __init__(self, folder):
+        self.folder, self.pictures, self.ids, self.texels, self.palettes = folder, {}, {}, bytearray(), bytearray()
+        self.fill, self.gain = {}, {}
+
+    def picture(self, name):
+        """32x32 colours 0-1, None = hole; bottom row first, as the level's coordinates count"""
+        if name not in self.pictures:
+            px, w, h = read_png(os.path.join(self.folder, name + ".png"))
+            under = self.picture(self.fill[name]) if name in self.fill else [None] * 1024
+            self.pictures[name] = [tuple(c / 255 for c in p[:3]) if p[3] >= 128 else u for p, u in zip(
+                (px[(31 - y) * h // 32 * w + x * w // 32] for y in range(32) for x in range(32)), under)]
+        return self.pictures[name]
+
+    def brightest(self, name):
+        """How much brighter the picture may get before its light parts turn white"""
+        v = sorted(max(c) for c in self.picture(name) if c)
+        return 1 / max(v[len(v) * 95 // 100], 0.05) if v else 1
 
     @staticmethod
     def rgb(c): return c & 31, c >> 5 & 31, c >> 10 & 31
@@ -54,42 +107,42 @@ class Textures:
             best = max(hist, key=lambda c: near[c] * hist[c])
             chosen.append(best)
             for c in hist: near[c] = min(near[c], dist(c, best))
+        for _ in range(4):                                       # each colour to the middle of the ones it stands for
+            sums = [[0, 0, 0, 0] for _ in chosen]
+            for c, n in hist.items():
+                s = sums[min(range(len(chosen)), key=lambda k: dist(c, chosen[k]))]; v = self.rgb(c)
+                for k in range(3): s[k] += v[k] * n
+                s[3] += n
+            chosen = [sum((2 * s[k] + s[3]) // (2 * s[3]) << 5 * k for k in range(3)) if s[3] else c for s, c in zip(sums, chosen)]
         to = {c: 1 + min(range(len(chosen)), key=lambda k: dist(c, chosen[k])) for c in hist}
         return [0 if c is None else to[c] for c in cols], chosen
-
-    def colours(self, raw, small):
-        cols = [self.pal[i] if i else None for i in raw]
-        if not small: return cols
-        out = []
-        for y in range(0, 32, 2):
-            for x in range(0, 32, 2):
-                four = [cols[(y + j) * 32 + x + i] for j in (0, 1) for i in (0, 1)]; four = [self.rgb(c) for c in four if c is not None]
-                out.append(None if len(four) < 2 else sum((sum(c[k] for c in four) + len(four) // 2) // len(four) << 5 * k for k in range(3)))
-        return out
 
     def palette(self, cols):
         self.palettes += struct.pack("<16H", *([0] + cols + [0] * (15 - len(cols))))
         return len(self.palettes) // 16 - 2
 
-    def get(self, address, alpha=False, water=None, small=False):
-        """Returns (TEXIMAGE_PARAM, PLTT_BASE) for the 32x32 8bpp texture at a cartridge address.
-        water: address of the same picture seen through water; small: at half size, for the distance."""
-        raw = self.raw(address)
-        if raw in self.fill: raw = bytes(a or b for a, b in zip(raw, self.fill[raw]))
-        if (raw, small) not in self.ids:
-            index, cols = self.quantise(self.colours(raw, small)); at = len(self.texels)
+    def colours(self, name, small=False, water=False):
+        gain, cols = self.gain.get(name, 1.0), self.picture(name)
+        if small:
+            fours = [[c for c in (cols[(y + j) * 32 + x + i] for j in (0, 1) for i in (0, 1)) if c] for y in range(0, 32, 2) for x in range(0, 32, 2)]
+            cols = [tuple(sum(c[k] for c in f) / len(f) for k in range(3)) if len(f) > 1 else None for f in fours]
+        return [c and tuple((lambda v: v + 0.18 * (tint - v) if water else v)(min(v * gain, 1.0)) for v, tint in zip(c, WATER_TINT)) for c in cols]
+
+    def average(self, name, water=False):
+        cols = [c for c in self.colours(name, water=water) if c]
+        return tuple(sum(c[k] for c in cols) / max(len(cols), 1) for k in range(3))
+
+    def get(self, name, alpha=False, water=False, small=False):
+        """Returns (TEXIMAGE_PARAM, PLTT_BASE). water: seen through water; small: at half size, for the distance."""
+        if (name, small) not in self.ids:
+            index, cols = self.quantise([c and colour15(c) for c in self.colours(name, small)]); at = len(self.texels)
             self.texels += bytes(index[i] | index[i + 1] << 4 for i in range(0, len(index), 2))
             size = 1 if small else 2
-            self.ids[raw, small] = (at >> 3 | 3 << 16 | size << 20 | size << 23 | 3 << 26, self.palette(cols), index, len(cols))
-        param, pal, index, n = self.ids[raw, small]
-        if water and water != address:
-            if (raw, small, water) not in self.tints:
-                seen = [[] for _ in range(n)]
-                for i, c in zip(index, self.colours(self.raw(water), small)):
-                    if i and c is not None: seen[i - 1].append(self.rgb(c))
-                self.tints[raw, small, water] = self.palette([sum(sum(c[k] for c in s) // len(s) << 5 * k for k in range(3)) if s else 0 for s in seen])
-            pal = self.tints[raw, small, water]
-        return param | alpha << 29, pal     # only marked triangles have holes; elsewhere index 0 is black
+            self.ids[name, small] = [at >> 3 | 3 << 16 | size << 20 | size << 23 | 3 << 26, self.palette(cols), cols, None]
+        t = self.ids[name, small]
+        if water and t[3] is None:
+            t[3] = self.palette([colour15([v / 31 + 0.18 * (tint - v / 31) for v, tint in zip(self.rgb(c), WATER_TINT)]) for c in t[2]])
+        return t[0] | alpha << 29, t[3] if water else t[1]     # only marked triangles have holes; elsewhere index 0 is black
 
 
 def make_strips(faces):
@@ -132,10 +185,12 @@ def rotated(t):
 
 class Pen:
     """Writes vertices with the shortest exact command, given the previous one."""
-    def __init__(self, lists, points): self.lists, self.points, self.at, self.uv, self.count = lists, points, None, None, 0
+    def __init__(self, lists, points): self.lists, self.points, self.at, self.uv, self.count, self.colour = lists, points, None, None, 0, None
 
     def corner(self, c, textured):
-        p, u, v = c
+        p, u, v, colour = c
+        # a colour that is hardly different is not worth a command
+        if self.colour is None or any(abs((colour >> k & 31) - (self.colour >> k & 31)) > 1 for k in (0, 5, 10)): self.lists.add(FIFO_COLOR, colour); self.colour = colour
         if textured and self.uv != (u, v):
             self.lists.add(FIFO_TEXCOORD, (u & 0xFFFF) | (v & 0xFFFF) << 16); self.uv = (u, v)
         x, y, z = q = self.points[p]; last, self.at = self.at, q; self.count += 1
@@ -148,101 +203,261 @@ class Pen:
 
 
 def emit(lists, faces, points):
-    """faces: (texture param, palette, flat colour or None, [(point, u, v)] * 3), already front-facing.
+    """faces: (texture param, 0 = none, palette, [(point, u, v, colour)] * 3), already front-facing.
     Returns the number of vertices sent."""
     groups = collections.defaultdict(list)
-    for tex, pal, flat, verts in faces:
-        groups[tex, pal, -1 if flat is None else flat].append(tuple(c if flat is None else (c[0], 0, 0) for c in verts))
+    for tex, pal, verts in faces: groups[tex, pal].append(tuple(verts if tex else ((p, 0, 0, c) for p, _, _, c in verts)))
     pen = Pen(lists, points)
-    for (tex, pal, flat), tris in sorted(groups.items()):
+    for (tex, pal), tris in sorted(groups.items()):
         lists.add(FIFO_TEX, tex)
         if tex: lists.add(FIFO_PLTT, pal)
-        lists.add(FIFO_COLOR, 0x7FFF if flat < 0 else flat)
         strips = make_strips(tris)
         if collections.Counter(rotated(t) for s in strips for t in triangles_of(s)) != collections.Counter(map(rotated, tris)):
             sys.exit("strips do not match the triangles they were made from")
         single = [s for s in strips if len(s) == 3]
         if single: lists.add(FIFO_BEGIN, 0)
         for s in single:
-            for c in s: pen.corner(c, flat < 0)
+            for c in s: pen.corner(c, tex)
         for s in strips:
             if len(s) == 3: continue
             lists.add(FIFO_BEGIN, 2)
-            for c in s: pen.corner(c, flat < 0)
+            for c in s: pen.corner(c, tex)
     return pen.count
 
 
-def convert_mesh(rom, base, far, textures, scrolls):
-    h = dict(zip(F, struct.unpack_from("<28I", rom, base)))
-    shift = rom[base + 151]
-    pts = list(struct.iter_unpack("<3h", rom[base + h["points"]:base + h["points"] + 6 * h["points_n"]]))
-    tex = struct.unpack_from("<%dI" % (2 * h["tex_n"]), rom, (base + h["tex"]) & 0xFFFFFFFF)
+def read_level(folder, name):
+    """The faces the level was built from: {places of the three corners: material}, and {material: picture}"""
+    points, faces, pictures, material = [], {}, {}, None
+    for line in open(os.path.join(folder, name + ".mtl")):
+        w = line.split()
+        if w[:1] == ["newmtl"]: material = w[1]
+        elif w[:1] == ["map_Kd"]: pictures[material] = w[1][:-4]
+    for line in open(os.path.join(folder, name + ".obj")):
+        w = line.split()
+        if not w: continue
+        if w[0] == "v": points.append(tuple(single(float(v)) for v in w[1:4]))
+        elif w[0] == "usemtl": material = w[1]
+        elif w[0] == "f":
+            c = [int(v.split("/")[0]) - 1 for v in w[1:]]
+            for k in range(1, len(c) - 1): faces.setdefault(frozenset((c[0], c[k], c[k + 1])), []).append(material)
+    return points, faces, pictures
+
+
+class Mesh:
+    """One mesh of a level: its triangles with their pictures, then their light"""
+    def __init__(self, rom, base, folder, name, far):
+        self.rom, self.base, self.far = rom, base, far
+        h = self.h = dict(zip(F, struct.unpack_from("<28I", rom, base)))
+        self.shift = rom[base + 151]
+        self.pts = list(struct.iter_unpack("<3h", rom[base + h["points"]:base + h["points"] + 6 * h["points_n"]]))
+        places, faces, self.pictures = read_level(folder, name)
+        spots = collections.defaultdict(list)                   # which corners of the source lie at a point
+        for i, p in enumerate(places): spots[tuple(int(single(v * (1000 / (1 << self.shift)))) for v in p)].append(i)
+        by_place = collections.defaultdict(list)
+        spot_of = {i: k for k, v in spots.items() for i in v}
+        for corners, materials in faces.items(): by_place[frozenset(spot_of[i] for i in corners)] += materials
+        first = struct.unpack_from("<%dH" % (h["leaf_n"] + 1), rom, base + h["lto"])
+        rank = struct.unpack_from("<%dH" % h["lt_n"], rom, base + h["ranks"])
+        rank_tris = struct.unpack_from("<%dH" % (h["rank_n"] // 3), rom, base + h["rank_tris"])
+        water = struct.unpack_from("<%dH" % h["tex_n"], rom, base + h["tw"]) if h["tw"] else range(h["tex_n"])
+        self.faces, self.names, strange = [], {}, 0
+        for leaf in range(h["leaf_n"]):
+            for j in range(first[leaf], first[leaf + 1]):
+                v = struct.unpack_from("<HhhHhhHhhHB", rom, base + h["tris"] + 24 * rank_tris[rank[j]])
+                n = v[9] & 0x3FF
+                found = by_place.get(frozenset((-self.pts[p][0], self.pts[p][2], self.pts[p][1]) for p in (v[0], v[3], v[6])))
+                if not found: strange += 1; found = [None]
+                material = found[0]
+                if len(found) > 1 and n in self.names: material = next((m for m in found if self.pictures.get(m) == self.names[n]), material)
+                picture = self.pictures.get(material)
+                if len(set(map(self.pictures.get, found))) == 1: self.names.setdefault(n, picture)
+                self.faces.append([leaf, n, v[9] >> 10, v[10], [(v[0], v[1], v[2]), (v[6], v[7], v[8]), (v[3], v[4], v[5])], picture, material, water[n] != n])
+        for f in self.faces: f[5] = f[5] or self.names.get(f[1])
+        if strange: print("%s: %d triangles are not in the source" % (name, strange))
+        if any(f[5] is None for f in self.faces): sys.exit("%s: triangles without a picture" % name)
+
+    def place(self, p): x, y, z = self.pts[p]; return float(-x << self.shift), float(z << self.shift), float(y << self.shift)
+
+    def fit(self, tool, scratch, source):
+        """Finds the light of every corner. Corners at one place share it if picture and direction are about the same."""
+        spots, fitted, self.classes, n = collections.defaultdict(list), [], [], 0
+        for f in self.faces:
+            p = [self.place(c[0]) for c in f[4]]
+            a, b = [[p[k][i] - p[0][i] for i in range(3)] for k in (1, 2)]
+            normal = a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+            size = sum(v * v for v in normal) ** 0.5 or 1; normal = [v / size for v in normal]
+            mine = []
+            for q in p:
+                here = spots[q, f[5]]
+                got = next((c for c, m in here if sum(x * y for x, y in zip(m, normal)) > 0.6), None)
+                if got is None: got = n; n += 1; here.append((got, normal))
+                mine.append(got)
+            self.classes.append(mine); fitted.append((p, mine, f[5].replace("_mip", ""), size / 2, normal))
+        self.light, self.bends, self.missing = light.fit(tool, scratch, source, [f[:3] for f in fitted], n, 900 if self.far else 300)
+        self.sizes, self.normals = [f[3] for f in fitted], [f[4] for f in fitted]
+
+    def refine(self, more, means):
+        """Splits sides of triangles where the original surface bends or its light changes in between, the worst first, up to
+        `more` new triangles. New points move towards the original surface, but only MOST_MOVED units: Mario keeps
+        walking on the simple triangles."""
+        sides = collections.defaultdict(list)                   # by place, so that both neighbours split
+        for i, f in enumerate(self.faces):
+            q = [self.pts[c[0]] for c in f[4]]
+            for k in range(3): sides[frozenset((q[k], q[(k + 1) % 3]))].append((i, k))
+        found = []
+        for ends, users in sides.items():
+            if len(ends) < 2: continue
+            a, b = sorted(ends); long = sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 * (1 << self.shift)
+            if long < SHORTEST or not all(self.faces[i][5] in means for i, _ in users): continue
+            n = self.normals[users[0][0]]; bend = sum(self.bends[i][k] for i, k in users) / len(users)
+            # the rim of a surface and sharp edges stay where they are
+            smooth = len(users) == 2 and all(sum(x * y for x, y in zip(n, self.normals[i])) > 0.6 for i, _ in users)
+            if not smooth: bend = 0
+            dark = [sum(self.missing[i][k][j] for i, k in users) for j in (0, 1)]
+            grey = min(3 * means[p][0] + 5 * means[p][1] + 2 * means[p][2] for p in (self.faces[i][5] for i, _ in users)) / 10
+            dark = abs(dark[0] / dark[1]) / (grey + 0.03) if dark[1] > 0 else 0
+            move = max(-MOST_MOVED, min(MOST_MOVED, bend))
+            if abs(move) < 4 and dark < 0.07: continue
+            score = min(long, 900) * (abs(move) / MOST_MOVED * 0.5 + min(dark, 0.5) * 2)
+            found.append((score, a, b, ends, len(users), n, move))
+        found.sort(key=lambda f: (-f[0], f[1], f[2])); middle = {}
+        for score, a, b, ends, users, n, move in found:
+            if more < users: break
+            more -= users; n = -n[0], n[2], n[1]                 # the original's axes to the game's
+            middle[ends] = len(self.pts)
+            self.pts.append(tuple(max(-32760, min(32760, round((x + y) / 2 + d * move / (1 << self.shift)))) for x, y, d in zip(a, b, n)))
+        faces = []
+        for f in self.faces:
+            c, q = f[4], [self.pts[v[0]] for v in f[4]]
+            mid = [middle.get(frozenset((q[k], q[(k + 1) % 3]))) for k in range(3)]
+            mid = [m and (m, c[k][1] + c[(k + 1) % 3][1] >> 1, c[k][2] + c[(k + 1) % 3][2] >> 1) for k, m in enumerate(mid)]
+            split = sum(m is not None for m in mid)
+            if split == 0: parts = [c]
+            elif split == 3: parts = [[c[0], mid[0], mid[2]], [mid[0], c[1], mid[1]], [mid[2], mid[1], c[2]], [mid[0], mid[1], mid[2]]]
+            else:
+                k = next(k for k in range(3) if mid[k] and not mid[k - 1])          # turned so that the first side is split, the last not
+                c, mid = c[k:] + c[:k], mid[k:] + mid[:k]
+                if split == 1: parts = [[c[0], mid[0], c[2]], [mid[0], c[1], c[2]]]
+                else: parts = [[mid[0], c[1], mid[1]], [c[0], mid[0], mid[1]], [c[0], mid[1], c[2]]]
+            faces += [f[:4] + [p] + f[5:] for p in parts]
+        self.faces = faces
+        return len(middle)
+
+
+def convert_mesh(m, textures, means, scrolls):
+    rom, base, h, far = m.rom, m.base, m.h, m.far
     record = None
     if far and struct.unpack_from("<H", rom, base + 186)[0] & 8:
         table = struct.unpack_from("<I", rom, base + h["tex"] - 8)[0] - GAME_BASE
         record = struct.unpack_from("<%dI" % h["tex_n"], rom, table)
-    first = struct.unpack_from("<%dH" % (h["leaf_n"] + 1), rom, base + h["lto"])
-    rank = struct.unpack_from("<%dH" % h["lt_n"], rom, base + h["ranks"])
-    rank_tris = struct.unpack_from("<%dH" % (h["rank_n"] // 3), rom, base + h["rank_tris"])
-    water = struct.unpack_from("<%dH" % h["tex_n"], rom, base + h["tw"]) if h["tw"] else range(h["tex_n"])
     lists, first_segment, segments, drawn, sent = Lists(), [], [], 0, 0
+    leaves = collections.defaultdict(list)
+    for f, classes in zip(m.faces, m.classes): leaves[f[0]].append((f, classes))
     for leaf in range(h["leaf_n"]):
         first_segment.append(len(segments)); groups = collections.defaultdict(list)
-        for j in range(first[leaf], first[leaf + 1]):
-            t = base + h["tris"] + 24 * rank_tris[rank[j]]
-            v = struct.unpack_from("<HhhHhhHhhHB", rom, t)
-            n = v[9] & 0x3FF; missions = v[9] >> 10; kind = 0
+        for (_, n, missions, flags, corners, picture, material, tinted), classes in leaves[leaf]:
+            kind = 0
             if missions == 63: missions = 0       # all of them
-            if v[10] & 4:
+            if flags & 4:
                 speed = struct.unpack_from("<2h", rom, base + h["ts"] + 4 * n)
                 if speed not in scrolls: scrolls.append(speed)
                 kind = scrolls.index(speed) + 1
-            if v[10] & 8 and missions == 2: kind |= GLASS
-            verts = [(v[0], v[1], v[2]), (v[6], v[7], v[8]), (v[3], v[4], v[5])]
+            if flags & 8 and missions == 2: kind |= GLASS
+            wet = bool(flags & 1) and tinted
+            shine = [corner_light(m.light[c], means.get(picture), textures.gain.get(picture, 1.0), ":unlit" in (material or "")) for c in classes]
             if record and record[n] & 0x80000000:
-                face = 0, 0, textures.pal[record[n] & 255], verts
+                flat = textures.average(picture, wet)
+                face = 0, 0, [(p, 0, 0, colour15([a * b for a, b in zip(s, flat)])) for (p, _, _), s in zip(corners, shine)]
             else:
-                if far: verts = [(p, u >> 1, w >> 1) for p, u, w in verts]
-                param, pal = textures.get(tex[2 * n], v[10] >> 3 & 1, tex[2 * water[n]] if v[10] & 1 else None, far)
+                param, pal = textures.get(picture, bool(flags & 8), wet, far)
                 if kind & 7: param |= 1 << 30     # texture coordinates go through the texture matrix
-                face = param, pal, None, verts
+                face = param, pal, [(p, u >> far, w >> far, colour15(s)) for (p, u, w), s in zip(corners, shine)]
             groups[kind, missions].append(face)
         for (kind, missions), faces in sorted(groups.items()):
-            start = len(lists.words); sent += emit(lists, faces, pts); lists.flush(); drawn += len(faces)
+            start = len(lists.words); sent += emit(lists, faces, m.pts); lists.flush(); drawn += len(faces)
             segments.append(struct.pack("<IHBB", start, len(lists.words) - start, missions, kind))
     first_segment.append(len(segments))
-    chunks = b"".join(rom[base + h["chunks"] + 32 * i:base + h["chunks"] + 32 * i + 16] for i in range(h["chunk_n"]))
+    chunks, grow = b"", 0 if far else (MOST_MOVED >> m.shift) + 1
+    for i in range(h["chunk_n"]):
+        c = struct.unpack_from("<6h2H", rom, base + h["chunks"] + 32 * i)
+        chunks += struct.pack("<6h2H", *(a + b >> 1 for a, b in zip(c, c[3:6])), *(min((b - a >> 1) + 1 + grow, 32767) for a, b in zip(c, c[3:6])), *c[6:])
     return [chunks, struct.pack("<%dH" % len(first_segment), *first_segment).ljust(len(first_segment) * 2 + 3 & ~3, b"\0"),
-            b"".join(segments), lists.words.tobytes()], h, shift, drawn, sent
+            b"".join(segments), lists.words.tobytes()], drawn, sent
+
+
+LEAST_LIGHT = 0.28
+SHORTEST, MOST_MOVED = 170, 12
+
+
+def corner_light(c, mean, gain, unlit):
+    """The painted light relative to its mean over all of a picture, which is already in the picture. The picture was made
+    brighter by `gain`, because colours on the DS can only darken."""
+    if unlit or not mean or c[3] <= 0: return (1 / gain,) * 3
+    return [min(max(v, LEAST_LIGHT) / gain, 1.0) for v in relative(c, mean)]
+
+
+def relative(c, mean):
+    """Half by colour, half by brightness: a channel the paint hardly has would swing wildly"""
+    grey, bright = (3 * c[0] + 5 * c[1] + 2 * c[2]) / 10, (3 * mean[0] + 5 * mean[1] + 2 * mean[2]) / 10
+    v = [((c[k] + 0.03) / (mean[k] + 0.03) + (grey + 0.03) / (bright + 0.03)) / 2 for k in range(3)]
+    top = max(v)                                                 # softer lights: the DS has little room above its pictures
+    return [x * (top ** 0.55 if top > 1 else top ** 0.85) / top for x in v] if top > 0 else v
+
+
+def light_means(m, textures):
+    """{picture: mean light}, and sets how much brighter each picture gets"""
+    sums, spread = collections.defaultdict(lambda: [0.0] * 4), collections.defaultdict(list)
+    for f, classes, size in zip(m.faces, m.classes, m.sizes):
+        for c in classes:
+            v = m.light[c]
+            if v[3] > 0:
+                for k in range(3): sums[f[5]][k] += v[k] * size
+                sums[f[5]][3] += size
+    means = {p: tuple(s[k] / s[3] for k in range(3)) for p, s in sums.items()}
+    for f, classes, size in zip(m.faces, m.classes, m.sizes):
+        for c in classes:
+            v = m.light[c]
+            if v[3] > 0: spread[f[5]].append((max(relative(v, means[f[5]])), size))
+    for p, values in spread.items():
+        values.sort(); left = 0.92 * sum(s for _, s in values)
+        for v, s in values:
+            left -= s
+            if left <= 0: break
+        textures.gain[p] = max(1.0, min(v, 2.5, textures.brightest(p)))
+    return means
 
 
 def main():
     rom = open(sys.argv[1], "rb").read()
     sym = {p[2]: int(p[0], 16) - GAME_BASE for p in map(str.split, open(sys.argv[2])) if len(p) == 3}
-    out = sys.argv[3]; os.makedirs(out, exist_ok=True)
-    palette = struct.unpack_from("<256H", rom, sym["game_palette"])
-    only = sys.argv[4:] or STAGES
-    for name in only:
-        textures = Textures(rom, palette)
-        base = sym["stage_" + name]
-        scrolls = []
-        h = struct.unpack_from("<28I", rom, base); tex_at = lambda t: struct.unpack_from("<I", rom, (base + h[9] + 8 * t) & 0xFFFFFFFF)[0]
-        for over, under in FILL.get(name, {}).items(): textures.fill[textures.raw(tex_at(over))] = textures.raw(tex_at(under))
-        near, h, shift, drawn, sent = convert_mesh(rom, base, False, textures, scrolls)
-        far, far_shift = [b""] * 4, shift
-        if "stage_%s_far" % name in sym: far, _, far_shift, _, _ = convert_mesh(rom, sym["stage_%s_far" % name], True, textures, scrolls)
+    out, tool = sys.argv[3], sys.argv[4]; os.makedirs(out, exist_ok=True)
+    for name in sys.argv[5:] or STAGES:
+        folder = os.path.join(os.path.dirname(sys.argv[1]), "constructed", "assets", "stages", name)
+        textures, scrolls = Textures(folder), []
+        near = Mesh(rom, sym["stage_" + name], folder, name, False)
+        far = Mesh(rom, sym["stage_%s_far" % name], folder, name + "_far", True) if "stage_%s_far" % name in sym else None
+        for over, under in FILL.get(name, {}).items(): textures.fill[near.names[over]] = near.names[under]
+        source = light.sources(name)
+        for m in (near, far):
+            if m: m.fit(tool, os.path.join(out, "light_" + name), source)
+        means = light_means(near, textures)
+        near.refine(int(len(near.faces) * MORE.get(name, 0.3)), means)
+        near.fit(tool, os.path.join(out, "light_" + name), source); means = light_means(near, textures)
+        near_parts, drawn, sent = convert_mesh(near, textures, means, scrolls)
+        far_parts = convert_mesh(far, textures, means, scrolls)[0] if far else [b""] * 4
         if len(scrolls) > 4: sys.exit("too many scrolling speeds")
-        if len(textures.texels) > 0x40000 or len(textures.palettes) > 0xF800: sys.exit("%s: textures too large" % name)
-        parts = near + far + [bytes(textures.palettes), bytes(textures.texels)]
+        if len(textures.texels) > 0x30000 or len(textures.palettes) > 0xF000: sys.exit("%s: textures too large" % name)
+        parts = near_parts + far_parts + [bytes(textures.palettes), bytes(textures.texels)]
         at, offsets = 128, []
         for p in parts: offsets.append(at); at += len(p)
-        head = struct.pack("<4s10I", b"SMG2", *offsets)
-        head += struct.pack("<6I", shift, far_shift, len(near[0]) // 16, len(far[0]) // 16, len(textures.palettes), len(textures.texels))
+        head = struct.pack("<4s10I", b"SMG3", *offsets)
+        head += struct.pack("<6I", near.shift, (far or near).shift, len(near_parts[0]) // 16, len(far_parts[0]) // 16, len(textures.palettes), len(textures.texels))
         head += struct.pack("<8h", *(sum(scrolls, ()) + (0,) * (8 - 2 * len(scrolls))))
-        open(os.path.join(out, name + ".bin"), "wb").write(head.ljust(128, b"\0") + b"".join(parts))
-        print("%-16s %5d tris, %4.2f vertices each, geometry %4d KB, segments %d+%d, textures %3d = %3d KB VRAM, palettes %d KB, scroll %s" % (
-            name, drawn, sent / drawn, sum(map(len, near + far)) >> 10, len(near[2]) // 8, len(far[2]) // 8,
-            len(textures.ids), len(textures.texels) >> 10, len(textures.palettes) >> 10, scrolls), flush=True)
+        with open(os.path.join(out, name + ".bin"), "wb") as f: f.write(head.ljust(128, b"\0") + b"".join(parts))
+        lit = sum(s for m, s in zip(near.classes, near.sizes) if all(near.light[c][3] > 0 for c in m)) / (sum(near.sizes) or 1)
+        print("%-16s %5d tris, %4.2f vertices each, geometry %4d KB, segments %d+%d, textures %3d = %3d KB VRAM, palettes %d KB, scroll %s, %d%% lit" % (
+            name, drawn, sent / drawn, sum(map(len, near_parts + far_parts)) >> 10, len(near_parts[2]) // 8, len(far_parts[2]) // 8,
+            len(textures.ids), len(textures.texels) >> 10, len(textures.palettes) >> 10, scrolls, 100 * lit), flush=True)
 
 
 main()

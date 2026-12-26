@@ -85,7 +85,7 @@ $(BUILD)/galaxy.gba: $(BUILD)/game.elf
 	@echo "Built $@ ($$(wc -c < $@ | tr -d ' ') bytes)"
 
 ds: $(BUILD)/galaxy.gba
-	DEVKITPRO=$(DEVKITPRO) bash ds/build.sh
+	DEVKITPRO=$(DEVKITPRO) HOSTCC="$(HOSTCC)" bash ds/build.sh
 
 clean:
 	rm -rf $(BUILD) ds/build ds/nitrofs ds/*.nds

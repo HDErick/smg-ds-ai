@@ -542,3 +542,10 @@ edit("cutscenes/volcano_switch.c",
 edit("actors/objects/valves.c", ("    return level_has(LEVEL_VALVE_DEMOS) && o && o->type == OBJ_DEMOGROUP &&", "    return o && o->type == OBJ_DEMOGROUP && level_has(LEVEL_VALVE_DEMOS) &&"))
 edit("actors/platforms/volcano_parts.c", ("    if(!level_has(LEVEL_VOLCANO_DEMOS) || !o || o->type != OBJ_DEMOGROUP) return false;", "    if(!o || o->type != OBJ_DEMOGROUP || !level_has(LEVEL_VOLCANO_DEMOS)) return false;"),
      ("    if(!level_has(LEVEL_VOLCANO_DEMOS) || o->type != OBJ_LAUNCHSTAR || o->id != 34) return true;", "    if(o->type != OBJ_LAUNCHSTAR || o->id != 34 || !level_has(LEVEL_VOLCANO_DEMOS)) return true;"))
+# A joint's matrix is looked up a dozen times: read it from the cartridge once
+edit("actors/objects/valves.c", ("    return &ffv_pose_dictionary[id];\n", """    static FFValveJointPose near[4];
+    static uint8_t turn;
+    FFValveJointPose* pose = &near[turn++ & 3];
+    rom_read(pose, &ffv_pose_dictionary[id], sizeof *pose);
+    return pose;
+"""))

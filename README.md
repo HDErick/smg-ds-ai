@@ -131,6 +131,7 @@ Without one the game runs, but the lower screen says that nothing is saved.
 - `ds/build.sh`: copies `src/`, lays `ds/source/game/` over it, applies the small edits in `ds/tools/patch_game.py`, compiles and packs the `.nds`
 - `ds/source/ds/`: the DS side: 3D and 2D drawing, sound, saving, and cartridge data loaded on demand
 - `ds/tools/convert.py`: levels to DS display lists and textures
+- `ds/tools/light.py`, `ds/tools/light.c`: the light and shadows painted on the original levels, carried over to the DS ones
 - `ds/tools/hires.py`, `ds/tools/objects.py`: the more detailed characters, objects and enemies, from your disc
 
 ## Credits

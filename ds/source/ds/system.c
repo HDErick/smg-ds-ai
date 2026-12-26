@@ -236,12 +236,13 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
     char* t = text;
     t += siprintf(t, "frame %lu  logic %lu  draw %lu  worst %lu us\n", timerTicks2usec(sum_total / frames),
                   timerTicks2usec(sum_logic / frames), timerTicks2usec(sum_draw / frames), timerTicks2usec(worst));
-    t += siprintf(t, "polygons %lu  vertices %lu  heap %u of %u KB\n", polys, verts, mi.uordblks >> 10, (heap_size() - 1) >> 10);
+    t += siprintf(t, "polygons %lu  vertices %lu  heap %u/%u %dp\n", polys, verts, mi.uordblks >> 10, (heap_size() - 1) >> 10, rom_cache_slots());
     t += siprintf(t, "reads %lu/frame  pages %lu  detail %lu %d over %lu\n", (g_rom_faults - faults) / frames, g_rom_misses - misses, g_stat_cut, gx_reach(), g_stat_over);
+#define PART(n) (g_stat_parts[n] / 33 / frames)
+#define STEP(n) ((g_stat_parts[(n) + 1] - g_stat_parts[n]) / 33 / frames)
+    t += siprintf(t, "collect %ld of %ld send %ld fig %ld\n", PART(8), STEP(2), STEP(3), STEP(1));
+    t += siprintf(t, "view %ld gx %ld pose %ld mesh %ld stack %ld\n", STEP(0), STEP(4), PART(6), PART(7), stack_used());
     t += siprintf(t, "Mario %ld %ld %ld  action %d\n", pos[0], pos[1], pos[2], action);
-    t += siprintf(t, "view %ld fig %ld cull %ld send %ld gx %ld\npose %ld mesh %ld collect %ld stack %ld\n", (g_stat_parts[1] - g_stat_parts[0]) / 33 / frames, (g_stat_parts[2] - g_stat_parts[1]) / 33 / frames,
-                  (g_stat_parts[3] - g_stat_parts[2]) / 33 / frames, (g_stat_parts[4] - g_stat_parts[3]) / 33 / frames, (g_stat_parts[5] - g_stat_parts[4]) / 33 / frames,
-                  g_stat_parts[6] / 33 / frames, g_stat_parts[7] / 33 / frames, g_stat_parts[8] / 33 / frames, stack_used());
 #ifdef CARD_TEST
     extern u32 g_card_commands, g_card_sectors, g_start_ticks, g_start_pages, g_start_commands, g_start_sectors;
     static u32 commands, sectors;
@@ -257,7 +258,7 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
 #endif
     memset(g_stat_parts, 0, sizeof g_stat_parts);
 #ifdef PROFILE
-    for (int k = 0; k < 6; k++) {
+    for (int k = 0; k < 8; k++) {
         RomSpot* top = &g_rom_spots[0];
         for (int i = 1; i < ROM_SPOTS; i++) if (g_rom_spots[i].count > top->count) top = &g_rom_spots[i];
         t += siprintf(t, "%08lx %lu%s", top->pc, top->count / frames, k & 1 ? "\n" : "    "); top->count = 0;

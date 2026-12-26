@@ -96,10 +96,22 @@ void rom_cache_grow(u32 reserve) {
     g_slots = ROM_SLOTS + n;
 }
 
+int rom_cache_slots(void) { return g_slots; }
+
+// Gives half of it back, or the rest once that is little
 bool rom_cache_shrink(void) {
     if (!g_more) return false;
+    int left = (g_slots - ROM_SLOTS) / 2;
+    if (left < 8) left = 0;
+    for (int i = ROM_SLOTS + left; i < g_slots; i++) if (g_page_in[i] != 0xFFFF) g_slot_of[g_page_in[i]] = 0;
+    g_slots = ROM_SLOTS + left; g_hand = 0;
+    if (left) {
+        u8* same = realloc(g_more, left * PAGE_BYTES);     // stays in place, as it only gets shorter
+        if (same == g_more) return true;
+        if (same) g_more = same;
+    }
     for (int i = ROM_SLOTS; i < g_slots; i++) if (g_page_in[i] != 0xFFFF) g_slot_of[g_page_in[i]] = 0;
-    g_slots = ROM_SLOTS; g_hand = 0;
+    g_slots = ROM_SLOTS;
     free(g_more); g_more = NULL;
     return true;
 }

@@ -85,6 +85,13 @@ Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the ar
       ground are looked up directly, unchanging objects keep their converted points
 - [x] The other missions toured by the bot: Mario next to every group of objects, no crashes, stars taken where he can
       reach them. All six purple coin missions: the star comes with the last coin
+- [x] Light and shadows on the levels: the original models carry a colour painted at every corner (the GBA version leaves it
+      out). `tools/light.py` and `light.c` fit it to the simpler DS levels, and the 3D hardware multiplies it with the texture.
+      Lava and the outer ground of Freezeflame have none in the original either
+- [x] Rounder ground: up to 30% more triangles, placed where the original surface bends or its light changes. Good Egg 15%,
+      Freezeflame 20%, Buoy Base none, because memory or time is used up there. Points move at most 12 units (Mario is about
+      155 tall), as he still walks on the simple collision ground
+- [ ] The light and the rounder ground on a real DS
 - [ ] A few places still drop below 60 fps: around the tower of Buoy Base, two rooms of Freezeflame 3
 - [ ] Played by a person: the tour does not solve a mission (rabbits, penguin race, cages, ghost races),
       and nobody has listened to the boss music on the DS

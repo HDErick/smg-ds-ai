@@ -9,7 +9,7 @@
 #include "ds.h"
 
 typedef struct { s32 x, y, z; } vec;
-typedef struct { s16 min[3], max[3]; u16 skip, leaf; } Chunk;
+typedef struct { s16 middle[3], half[3]; u16 skip, leaf; } Chunk;       // a box and what lies in it
 typedef struct {
     char magic[4];
     struct { u32 chunks, leaves, segments, lists; } part[2];     // near, far
@@ -566,7 +566,7 @@ bool gx_stage_load(int index) {
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     Level h;
-    if (fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMG2", 4)) ds_die("bad level file %s", path);
+    if (fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMG3", 4)) ds_die("bad level file %s", path);
     g_file = gx_alloc(h.palettes);     // the geometry stays, textures only pass through
     if (!g_file) ds_die("no memory for level geometry: %lu KB", h.palettes >> 10);
     fseek(f, 0, SEEK_SET);
@@ -603,30 +603,23 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
     const Chunk *c = first, *end = first + g_level->chunk_n[far], *inside = first;
     int count = 0;
     s32 cut = g_cut;
-    s32 f[3] = {g_front.x >> 2, g_front.y >> 2, g_front.z >> 2}, r[3] = {g_right.x >> 2, g_right.y >> 2, g_right.z >> 2};
-    s32 u[3] = {g_up.x >> 2, g_up.y >> 2, g_up.z >> 2}, o[3] = {g_eye.x >> 4, g_eye.y >> 4, g_eye.z >> 4};
-    s32 p[4][6], fx = abs(f[0]), fy = abs(f[1]), fz = abs(f[2]);
-    for (int k = 0; k < 3; k++) {
-        s32 h = f[k] * g_tan_x >> 10, v = f[k] * g_tan_y >> 10;
-        p[0][k] = h - r[k]; p[1][k] = h + r[k]; p[2][k] = v - u[k]; p[3][k] = v + u[k];
-        for (int q = 0; q < 4; q++) p[q][3 + k] = abs(p[q][k]);
-    }
+    s32 fx = g_front.x >> 2, fy = g_front.y >> 2, fz = g_front.z >> 2, afx = abs(fx), afy = abs(fy), afz = abs(fz);
+    s32 rx = g_right.x >> 2, ry = g_right.y >> 2, rz = g_right.z >> 2, arx = abs(rx), ary = abs(ry), arz = abs(rz);
+    s32 ux = g_up.x >> 2, uy = g_up.y >> 2, uz = g_up.z >> 2, aux = abs(ux), auy = abs(uy), auz = abs(uz);
+    s32 ox = g_eye.x >> 4, oy = g_eye.y >> 4, oz = g_eye.z >> 4, tan_x = g_tan_x, tan_y = g_tan_y;
     while (c < end) {
-        s32 mx = ((c->min[0] + c->max[0]) >> 1) - o[0], ex = ((c->max[0] - c->min[0]) >> 1) + 1;
-        s32 my = ((c->min[1] + c->max[1]) >> 1) - o[1], ey = ((c->max[1] - c->min[1]) >> 1) + 1;
-        s32 mz = ((c->min[2] + c->max[2]) >> 1) - o[2], ez3 = ((c->max[2] - c->min[2]) >> 1) + 1;
-        s32 z = (f[0] * mx + f[1] * my + f[2] * mz) >> 10, ez = (fx * ex + fy * ey + fz * ez3) >> 10;
+        s32 mx = c->middle[0] - ox, my = c->middle[1] - oy, mz = c->middle[2] - oz, ex = c->half[0], ey = c->half[1], e3 = c->half[2];
+        s32 z = (fx * mx + fy * my + fz * mz) >> 10, ez = (afx * ex + afy * ey + afz * e3) >> 10;
         if (z + ez < 0 || (far ? z + ez < cut : z - ez > cut)) { c = first + c->skip; continue; }
-        if (c >= inside) {
-            bool all = true;
-            int q = 0;
-            for (; q < 4; q++) {
-                s32 d = p[q][0] * mx + p[q][1] * my + p[q][2] * mz, e = p[q][3] * ex + p[q][4] * ey + p[q][5] * ez3;
-                if (d + e < 0) break;
-                if (d < e) all = false;
-            }
-            if (q < 4) { c = first + c->skip; continue; }
-            if (all) inside = first + c->skip;
+        if (c >= inside) {               // the sides of the view: how far off its middle line, against its width at that depth
+            s32 off = abs(rx * mx + ry * my + rz * mz) >> 10, slack = ((arx * ex + ary * ey + arz * e3) >> 10) + (ez * tan_x >> 10) + 2;
+            s32 wide = z * tan_x >> 10;
+            if (off > wide + slack) { c = first + c->skip; continue; }
+            bool all = off <= wide - slack;
+            off = abs(ux * mx + uy * my + uz * mz) >> 10; slack = ((aux * ex + auy * ey + auz * e3) >> 10) + (ez * tan_y >> 10) + 2;
+            wide = z * tan_y >> 10;
+            if (off > wide + slack) { c = first + c->skip; continue; }
+            if (all && off <= wide - slack) inside = first + c->skip;
         }
         if (c->leaf != LEAF_NONE && (!far || z > cut) && count < limit) {
             s32 b = (z - ez) >> 6;
@@ -668,7 +661,7 @@ void gx_stage_hide_glass(const int32_t centre[3], int radius) {
         for (u32 i = 0; i < g_level->chunk_n[far]; i++) {
             if (c[i].leaf == LEAF_NONE) continue;
             s64 d = 0;
-            for (int k = 0; k < 3; k++) { s32 e = (((c[i].min[k] + c[i].max[k]) >> 1) << g_level->shift[far]) - centre[k]; d += (s64)e * e; }
+            for (int k = 0; k < 3; k++) { s32 e = (c[i].middle[k] << g_level->shift[far]) - centre[k]; d += (s64)e * e; }
             if (d > (s64)radius * radius) continue;
             for (u32 s = first[c[i].leaf]; s < first[c[i].leaf + 1]; s++) if (segments[s].kind & SEG_GLASS) segments[s].words = 0;
         }
@@ -713,6 +706,7 @@ void gx_frame_end(void) {
     glScalef32(inttof32(16), inttof32(16), inttof32(16));
     for (int k = 0; k < BUCKETS; k++)      // nearest first, so an overflow only loses the distance
         for (int i = g_bucket[k]; i != 0xFFFF; i = g_drawn[i].next) {
+            if (GFX_POLYGON_RAM_USAGE >= 2047 || GFX_VERTEX_RAM_USAGE >= 6140) goto full;    // the rest would be thrown away
             int scroll = g_drawn[i].kind;
             if (scroll) {
                 const s32* d = g_scroll[scroll - 1];
@@ -725,6 +719,7 @@ void gx_frame_end(void) {
             fifo_words(g_drawn[i].list, g_drawn[i].words);
             if (scroll && g_water < 31) glPolyFmt(SOLID);
         }
+full:
     STAT(4);
     for (u32 t = ds_ticks(); GFX_STATUS & BIT(27);) if (ds_ticks() - t > 33514 * 500) gx_stuck();
     STAT(5);
@@ -740,12 +735,12 @@ void gx_tune(uint32_t ticks) {
     extern u32 g_stat_polys, g_stat_verts, g_stat_cut, g_stat_over;
     bool over = g_stat_polys > 2000 || g_stat_verts > 6000;
     if (over) g_stat_over++;
-    if (over || g_stat_polys > 1900 || g_stat_verts > 5650 || ticks > 500000) {
+    if (over || g_stat_polys > 1900 || g_stat_verts > 5650 || ticks > 460000) {
         if (g_cut > g_cut_least) g_cut -= g_cut >> (over ? 2 : 5);
         else if (g_fine > 0) g_fine -= over ? 48 : 4;            // the ground and the distance matter more
         else if (g_reach > REACH_LEAST) g_reach -= over ? 16 : 2;
         else g_cut -= g_cut >> (over ? 3 : 6);
-    } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < 440000) {
+    } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < 400000) {
         if (g_cut < g_cut_least) g_cut += g_cut >> 6;
         else if (g_reach >= REACH_LEAST + 32 && g_fine < 256) g_fine += 2;
         else {                             // quickly while there is plenty of room, as after a level change

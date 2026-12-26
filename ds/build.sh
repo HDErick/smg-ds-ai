@@ -11,10 +11,12 @@ done
 [ -f ../build/galaxy.gba ] || { echo "build/galaxy.gba is missing: run \"make ds\" in the project folder"; exit 1; }
 finish(){ for j in $(jobs -p); do wait $j; done; }     # stops the build if one of them failed
 GBA=../build; OUT=${OUT:-smg-ds}; O=build/$OUT; mkdir -p build nitrofs/stages $O; rm -f $OUT.nds
-if [ ! -f nitrofs/stages/goodegg.bin ] || [ $GBA/galaxy.gba -nt nitrofs/stages/goodegg.bin ] || [ tools/convert.py -nt nitrofs/stages/goodegg.bin ]; then
+[ build/light -nt tools/light.c ] || ${HOSTCC:-cc} -std=c11 -O2 -o build/light tools/light.c -lm
+L=nitrofs/stages/goodegg.bin
+if [ ! -f $L ] || [ $GBA/galaxy.gba -nt $L ] || [ tools/convert.py -nt $L ] || [ tools/light.py -nt $L ] || [ build/light -nt $L ]; then
     ${B}nm $GBA/game.elf > build/symbols.txt
     for s in observatory honeyhive goodegg honeyhive_tower beachbowl freezeflame buoybase deepdark gustygarden astrodome; do
-        python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages $s & done; finish
+        python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s & done; finish
 fi
 mkdir -p nitrofs/models
 for m in mario mariobee ghostmario pipe; do [ nitrofs/models/$m.bin -nt tools/hires.py ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish

@@ -13,6 +13,7 @@
 static inline bool rom_is(const void* p) { return (uint32_t)p - ROM_WINDOW < ROM_WINDOW_SIZE; }
 void rom_init(void);
 void rom_cache_grow(uint32_t reserve);
+int rom_cache_slots(void);
 bool rom_cache_shrink(void);
 void rom_frame(void);                 // at the start of each frame
 bool rom_busy(void);                  // enough read from the cartridge for this frame
