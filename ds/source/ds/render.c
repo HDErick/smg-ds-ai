@@ -134,6 +134,11 @@ static int texture_slot(u32 address) {
     return oldest;
 }
 
+#define CORE_AT 0x3D000u           // the energy ball's pictures, at the end of bank B: noise of 128x128 with 16 steps, halo
+#define CORE_TEXELS 8192
+static u8 g_core_halo[1024] ALIGN(32);     // a quarter of it, 32x32: 5 bits of opacity, 3 of colour
+static bool g_core_drawn;
+
 void gx_vblank(void) {
     REG_MASTER_BRIGHT = 0;
     if (g_staged_n) {
@@ -142,6 +147,13 @@ void gx_vblank(void) {
         for (int i = 0; i < g_staged_n; i++) dmaCopyWords(3, g_staged[i], (u8*)VRAM_D + g_staged_slot[i] * 1024, 1024);
         vramSetBankD(VRAM_D_TEXTURE_SLOT3);
         g_staged_n = 0;
+    }
+    if (g_core_drawn) {
+        DC_FlushRange(g_core_halo, sizeof g_core_halo);
+        vramSetBankB(VRAM_B_LCD);
+        dmaCopyWords(3, g_core_halo, (u8*)VRAM_A + CORE_AT + CORE_TEXELS, sizeof g_core_halo);
+        vramSetBankB(VRAM_B_TEXTURE_SLOT1);
+        g_core_drawn = false;
     }
     if (g_ramp_n) {
         DC_FlushRange(g_ramp, sizeof g_ramp);
@@ -329,7 +341,7 @@ void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], c
 
 // --- detailed models made by tools/hires.py ----------------------------------------------------------------------------
 // Their points are fixed, or weighted sums of the points of the game's own model, which carry the animation.
-#define MODEL_TEXELS 0x10000u              // the end of bank B: level textures stay below it
+#define MODEL_TEXELS 0x20000u              // bank B: level textures have bank A
 #define MODEL_TEXELS_AT (0x40000u - MODEL_TEXELS)
 #define MODEL_PALETTES_AT 0xF000u          // four palettes of 256 colours, below the flames'
 typedef struct { u32 texture[3]; u16 strips, pad; } ModelGroup;
@@ -337,34 +349,171 @@ typedef struct { char magic[4]; u16 point_n, source_n, group_n, look_n; u32 poin
 static const Model* g_models[GX_MODELS];
 static u16 g_model_texels[GX_MODELS], g_model_palettes[GX_MODELS];      // where each one's textures went: / 8, / 16
 
-void gx_models_load(void) {
-    static const char* const names[GX_MODELS] = {"mario", "mariobee", "ghostmario", "pipe"};
-    u32 texels_at = MODEL_TEXELS_AT, palettes_at = MODEL_PALETTES_AT;
-    for (int i = 0; i < GX_MODELS; i++) {
-        char path[64];
-        siprintf(path, "nitro:/models/%s.bin", names[i]);
-        FILE* f = fopen(path, "rb");
-        Model h;
-        if (!f || fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMHD", 4) || h.point_n > POINTS_MOST) ds_die("bad model file %s", path);
-        u32 texels = h.palettes - h.texels, palettes = h.end - h.palettes;
-        if (texels_at + texels > 0x40000 || palettes_at + palettes > RAMPS_AT) ds_die("model textures too large");
-        Model* m = malloc(h.texels);
-        void* pictures = malloc(texels + palettes + 4);
-        fseek(f, 0, SEEK_SET);
-        if (!m || !pictures || fread(m, 1, h.texels, f) != h.texels || fread(pictures, 1, texels + palettes, f) != texels + palettes) ds_die("short read in %s", path);
-        fclose(f);
-        if (texels) {
-            DC_FlushRange(pictures, texels + palettes);
-            vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
-            dmaCopyWords(3, pictures, (u8*)VRAM_A + texels_at, texels);
-            dmaCopyWords(3, (u8*)pictures + texels, (u8*)VRAM_E + palettes_at, palettes);
-            vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
-        }
-        free(pictures);
-        g_models[i] = m;
-        g_model_texels[i] = texels_at >> 3; g_model_palettes[i] = palettes_at >> 4;
-        texels_at += texels; palettes_at += palettes;
+static u32 g_local_texels, g_local_palettes;                            // where the textures of the level's own model go
+
+static void model_load(int which, const char* name, u32* texels_at, u32* palettes_at) {
+    char path[64];
+    siprintf(path, "nitro:/models/%s.bin", name);
+    FILE* f = fopen(path, "rb");
+    Model h;
+    if (!f || fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMHD", 4) || h.point_n > POINTS_MOST) ds_die("bad model file %s", path);
+    u32 texels = h.palettes - h.texels, palettes = h.end - h.palettes;
+    if (*texels_at + texels > CORE_AT || *palettes_at + palettes > RAMPS_AT) ds_die("model textures too large");
+    Model* m = malloc(h.texels);
+    void* pictures = malloc(texels + palettes + 4);
+    fseek(f, 0, SEEK_SET);
+    if (!m || !pictures || fread(m, 1, h.texels, f) != h.texels || fread(pictures, 1, texels + palettes, f) != texels + palettes) ds_die("short read in %s", path);
+    fclose(f);
+    if (texels) {
+        DC_FlushRange(pictures, texels + palettes);
+        vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
+        dmaCopyWords(3, pictures, (u8*)VRAM_A + *texels_at, texels);
+        dmaCopyWords(3, (u8*)pictures + texels, (u8*)VRAM_E + *palettes_at, palettes);
+        vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
     }
+    free(pictures);
+    g_models[which] = m;
+    g_model_texels[which] = *texels_at >> 3; g_model_palettes[which] = *palettes_at >> 4;
+    *texels_at += texels; *palettes_at += palettes;
+}
+
+static void core_load(void);
+void gx_models_load(void) {
+    static const char* const names[GX_LOCAL] = {"mario", "mariobee", "ghostmario", "pipe"};
+    g_local_texels = MODEL_TEXELS_AT; g_local_palettes = MODEL_PALETTES_AT;
+    for (int i = 0; i < GX_LOCAL; i++) model_load(i, names[i], &g_local_texels, &g_local_palettes);
+    core_load();
+}
+
+void gx_local_model(const char* name) {
+    free((void*)g_models[GX_LOCAL]);
+    g_models[GX_LOCAL] = NULL;
+    u32 texels = g_local_texels, palettes = g_local_palettes;
+    if (name) model_load(GX_LOCAL, name, &texels, &palettes);
+}
+
+// --- the energy ball of the Observatory -----------------------------------------------------------------------------------
+// The original adds its light to the picture: a ball of noise that flows downwards, a glow before it, and rings of light that
+// run outwards. The DS cannot add, so the light goes over the picture with as much opacity as it is bright.
+typedef struct { u16 ramp[16]; u8 glow[3], ring[3], haze[3], pad; u16 radius; } CoreLook;
+static CoreLook g_core_look[7];
+#define CORE_ROUND 16
+#define CORE_HIGH 8
+static s16 g_core_ball[CORE_HIGH + 1][CORE_ROUND + 1][3];
+static u8 g_core_far[1024];                // distance of each halo texel from the middle, 63 = the rim
+
+static void core_load(void) {
+    FILE* f = fopen("nitro:/models/core.bin", "rb");
+    void* texels = malloc(CORE_TEXELS);
+    if (!f || !texels || fread(g_core_look, sizeof g_core_look, 1, f) != 1 || fread(texels, CORE_TEXELS, 1, f) != 1) ds_die("bad model file core");
+    fclose(f);
+    DC_FlushRange(texels, CORE_TEXELS);
+    vramSetBankB(VRAM_B_LCD);
+    dmaCopyWords(3, texels, (u8*)VRAM_A + CORE_AT, CORE_TEXELS);
+    vramSetBankB(VRAM_B_TEXTURE_SLOT1);
+    free(texels);
+    for (int i = 0; i <= CORE_HIGH; i++)
+        for (int j = 0; j <= CORE_ROUND; j++) {
+            int down = i * (DEGREES_IN_CIRCLE / 2) / CORE_HIGH, round = j * DEGREES_IN_CIRCLE / CORE_ROUND, wide = sinLerp(down);
+            g_core_ball[i][j][0] = wide * cosLerp(round) >> 12;
+            g_core_ball[i][j][1] = wide * sinLerp(round) >> 12;
+            g_core_ball[i][j][2] = cosLerp(down);
+        }
+    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+        u32 r = sqrt32(((2 * x + 1) * (2 * x + 1) + (2 * y + 1) * (2 * y + 1)) << 8) >> 4;      // 64 = the rim
+        g_core_far[y * 32 + x] = r > 63 ? 63 : r;
+    }
+}
+
+#define HALO_WIDE 1890                     // its radius, of 1024 = that of the ball
+static void core_halo(const CoreLook* look, u16 colours[8]) {
+    static const u8 blob[11] = {255, 233, 202, 164, 124, 88, 59, 37, 21, 12, 6};      // the glow's picture, from the middle outwards
+    u8 texel[2][64];
+    u32 flow = g_frame % 30 * 256 / 30;    // four rings in two seconds
+    int sum[3] = {0, 0, 0};
+    for (int i = 0; i < 64; i++) {
+        int r = i * HALO_WIDE / 64, light[3], top = 1;
+        int glow = r < 1000 ? blob[r / 100] + (blob[r / 100 + 1 > 10 ? 10 : r / 100 + 1] - blob[r / 100]) * (r % 100) / 100 : 0;
+        int side = 0, ring = 0, haze = 0;
+        if (r < 1024) {                    // the ball's own rim shines where it turns away from the eye
+            int away = 1024 - sqrt32((1024 * 1024 - r * r)); side = away * (1024 - away) >> 12;     // at most 64
+        } else {
+            int fade = (HALO_WIDE - r) * 256 / (HALO_WIDE - 924);
+            int wave = 255 - ((r * 5 * 256 / HALO_WIDE + 256 - flow) & 255);
+            ring = wave * fade >> 8; haze = (HALO_WIDE - r) * 255 / HALO_WIDE * fade >> 8;
+        }
+        for (int k = 0; k < 3; k++) {
+            light[k] = (look->glow[k] * glow >> 9) + side * 2 + ((look->ring[k] * ring + look->haze[k] * haze) >> 8);
+            if (light[k] > top) top = light[k];
+            sum[k] += light[k];
+        }
+        if ((i & 7) == 7) {                // a colour for each eighth, as bright as it gets: the opacity does the rest
+            int most = sum[0] > sum[1] ? sum[0] : sum[1];
+            if (sum[2] > most) most = sum[2];
+            if (!most) most = 1;
+            colours[i >> 3] = RGB15(sum[0] * 31 / most, sum[1] * 31 / most, sum[2] * 31 / most);
+            sum[0] = sum[1] = sum[2] = 0;
+        }
+        for (int d = 0; d < 2; d++) {
+            int a = (top * 31 * 2 / 255 + d) >> 1;
+            texel[d][i] = (i == 63 ? 0 : a > 26 ? 26 : a) << 3 | i >> 3;
+        }
+    }
+    for (int i = 0; i < 1024; i++) g_core_halo[i] = texel[(i ^ i >> 5) & 1][g_core_far[i]];
+}
+
+void gx_core(const int32_t c[3], int which) {
+    const CoreLook* look = &g_core_look[which];
+    int s = g_shift, size = look->radius * 16 >> s;
+    vec at = {c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}, to = {g_eye.x - at.x, g_eye.y - at.y, g_eye.z - at.z};
+    s32 depth = -dot(to, g_front), aside = abs(dot(to, g_right)), wide = size * HALO_WIDE >> 10;
+    if (g_ramp_n == RAMPS || depth < -size || aside > (depth * g_tan_x >> 10) + wide * 2) return;
+    u16* ramp = g_ramp[g_ramp_n];
+    memcpy(ramp, look->ramp, sizeof look->ramp);
+    core_halo(look, ramp + 16);
+    u32 palette = (RAMPS_AT + g_ramp_n++ * 64) >> 4;
+    g_core_drawn = true;
+
+    glPushMatrix();
+    m4x3 t = {{size, 0, 0, 0, size, 0, 0, 0, size, at.x, at.y, at.z}};
+    glMultMatrix4x3(&t);
+    glPolyFmt(SOLID);
+    GFX_COLOR = 0x7FFF;
+    GFX_TEX_FORMAT = CORE_AT >> 3 | 3 << 16 | 4 << 20 | 4 << 23 | GL_RGB16 << 26;
+    GFX_PAL_FORMAT = palette;
+    int flow = g_frame % 120 * (128 * 16) / 120;
+    for (int i = 0; i < CORE_HIGH; i++) {
+        GFX_BEGIN = GL_QUAD_STRIP;
+        for (int j = 0; j <= CORE_ROUND; j++)
+            for (int k = 0; k < 2; k++) {
+                const s16* p = g_core_ball[i + k][j];
+                GFX_TEX_COORD = (u16)(j * (3 * 128 * 16) / CORE_ROUND) | (u32)(u16)((i + k) * (128 * 16) / CORE_HIGH - flow) << 16;
+                glVertex3v16(p[0], p[1], p[2]);
+            }
+    }
+    glPopMatrix(1);
+
+    s32 distance = sqrtf32(dot(to, to));
+    s32 nearer = distance > 0 ? divf32(size + (size >> 4), distance) : 4096;         // just before the ball, and smaller to match
+    if (nearer < 3300) {
+        glPushMatrix();
+        m4x3 h = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, at.x + mulf32(to.x, nearer), at.y + mulf32(to.y, nearer), at.z + mulf32(to.z, nearer)}};
+        glMultMatrix4x3(&h);
+        glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(7) | POLY_FOG);
+        GFX_TEX_FORMAT = (CORE_AT + CORE_TEXELS) >> 3 | 15 << 16 | 2 << 20 | 2 << 23 | GL_RGB8_A5 << 26;
+        GFX_PAL_FORMAT = palette + 2;
+        wide = mulf32(wide, 4096 - nearer);
+        vec r = {mulf32(g_right.x, wide), mulf32(g_right.y, wide), mulf32(g_right.z, wide)}, u = {mulf32(g_up.x, wide), mulf32(g_up.y, wide), mulf32(g_up.z, wide)};
+        static const s8 corner[4][2] = {{-1, 1}, {-1, -1}, {1, -1}, {1, 1}};
+        GFX_BEGIN = GL_QUADS;
+        for (int k = 0; k < 4; k++) {
+            int a = corner[k][0], b = corner[k][1];
+            GFX_TEX_COORD = (u16)(a * 512) | (u32)(u16)(b * 512) << 16;
+            glVertex3v16(r.x * a + u.x * b, r.y * a + u.y * b, r.z * a + u.z * b);
+        }
+        glPopMatrix(1);
+    }
+    glPolyFmt(SOLID);
 }
 
 // Points of a detailed model, and the matrix that goes with them
@@ -404,6 +553,10 @@ void gx_model(int which, int look, uint32_t texture, const int16_t (*pose)[3], c
     if (look >= h->look_n) look = 0;
     GFX_PAL_FORMAT = slot >= 0 ? PALETTE_AT >> 4 : g_model_palettes[which] + (look == 2 ? 512 >> 4 : 0);
     for (int i = 0; i < h->group_n; i++, g++) {
+        if (g->texture[look] == 0xFFFFFFFF) {                 // not in this look
+            for (int k = 0; k < g->strips; k++) c += 1 + *c * 2;
+            continue;
+        }
         GFX_TEX_FORMAT = slot >= 0 ? SLOT_FORMAT(slot, 0) : g->texture[look] ? g->texture[look] + g_model_texels[which] : 0;
         c = fifo_strips(c, points, g->strips);
     }

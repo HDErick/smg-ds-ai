@@ -82,7 +82,7 @@ static void fetch(u8* to, u32 at) {
 // Memory the level leaves over holds more pages; `reserve` bytes stay free for character meshes.
 void rom_cache_grow(u32 reserve) {
     if (g_more) return;
-    void* keep = malloc(reserve);
+    void* volatile keep = malloc(reserve);      // volatile: the compiler drops a malloc whose memory is only freed again
     int n = MOST_SLOTS - ROM_SLOTS;
     while (keep && n > 0 && !(g_more = memalign(32, n * PAGE_BYTES))) n -= 8;
     free(keep);

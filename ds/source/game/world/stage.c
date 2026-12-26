@@ -103,9 +103,27 @@ static StageHeader* stage_pin(const uint8_t* blob, bool logic){
     return h;
 }
 
+// Rosalina and the bosses have detailed models of their own (tools/hires.py). There is room for one at a time: that of the mission.
+static const void* g_local_figure;
+static void stage_load_model(const StageHeader* header){
+    static const struct { const void* figure; const char* name; int type; } models[] = {
+        {figure_rosetta, "rosetta", OBJ_ROSETTA}, {figure_dinopackun, "dinopackun", OBJ_DINOPACKUN}, {figure_otaking, "otaking", OBJ_OTAKING},
+        {figure_stinkbugparent, "stinkbugparent", OBJ_STINKBUGPARENT}, {figure_bossstinkbug, "bossstinkbug", OBJ_BOSSSTINKBUG},
+        {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_bosskameck, "bosskameck", OBJ_BOSSKAMECK2}};
+    const StageObject* objects = (const StageObject*)((const uint8_t*)header + header->objects);
+    for(unsigned k = 0; k < sizeof models / sizeof *models; k++)
+        for(uint32_t i = 0; i < header->object_count; i++)
+            if(objects[i].type == models[k].type && (!g_game.scenario || objects[i].scenarios >> (g_game.scenario - 1) & 1)){
+                gx_local_model(models[k].name);
+                g_local_figure = models[k].figure;
+                return;
+            }
+}
+
 static void stage_load_blob(Stage* stage, const uint8_t* blob){
     level_free_all();
-    rom_cache_shrink();
+    gx_local_model(g_local_figure = NULL);
+    while(rom_cache_shrink()) {}           // all of it: rom_cache_grow measures anew what this level leaves over
     gx_stage_load(g_game.stage_index);     // the largest block first, while the heap is empty
     const StageHeader* header = stage_pin(blob, true);
     blob = (const uint8_t*)header;
@@ -130,6 +148,7 @@ static void stage_load_blob(Stage* stage, const uint8_t* blob){
     stage->point_shift = header->point_shift;
     memset(g_gravity_cache, 0, sizeof g_gravity_cache);   // keyed by header address, which can come back
     collision_load(header);
+    stage_load_model(header);
 }
 
 static void stage_load_far(int index){

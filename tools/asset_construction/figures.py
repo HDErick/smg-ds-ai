@@ -197,6 +197,11 @@ class Source:
         return sorted(out)
 
 
+# Animations left over on the disc that do not fit their figure's skeleton, with the ones the original game plays instead and
+# how much faster to go through them. Rosalina's lack the joint of her wand, so everything after it, her right arm, was twisted.
+STALE = {"ObjectData/Rosetta.arc": {"wait.bck": ("waita.bck", 1.0), "talk.bck": ("talka.bck", 1.5)}}
+
+
 class Figure:
     def __init__(self, dump, cfg, streams):
         self.dump = dump
@@ -265,7 +270,7 @@ class Figure:
                     pose.append((jt.scale, jt.rot, jt.trans))
             else:
                 bck = sk["bcks"][key[0]]
-                frame = key[1] / key[2]
+                frame = key[1] / key[2] * sk["speed"][key[0]]
                 for j, jt in enumerate(m.joints):
                     pose.append(bck.sample(j, frame) if j < bck.joint_count else (jt.scale, jt.rot, jt.trans))
             if sk["world"] == 2:
@@ -284,7 +289,8 @@ class Figure:
         m = src.model
         arc = self.dump.arc(sc["arc"])
         files = dict((p.split("/")[-1].lower(), b) for p, b in arc.files)
-        bcks = [BCK(yaz0_decompress(files[name.lower()])) for name in sc["bcks"]]
+        stale = STALE.get(sc["arc"], {})
+        bcks = [BCK(yaz0_decompress(files[stale.get(name.lower(), (name.lower(),))[0]])) for name in sc["bcks"]]
         rest = []
         for jt in m.joints:
             rest.append((tuple(x if abs(x) > 1e-6 else 1.0 for x in jt.scale), jt.rot, jt.trans))
@@ -292,6 +298,7 @@ class Figure:
         profs = src.profiles()
         weights = [profs[rd.uvarint()] for _ in range(nv)]
         self.skin = {"model": m, "bcks": bcks, "irest": irest, "weights": weights, "fine": sc["fine"],
+                     "speed": [stale.get(name.lower(), ("", 1.0))[1] for name in sc["bcks"]],
                      "bkey": tuple(sc["bkey"]) if "bkey" in sc else None, "world": sc.get("exact", 0)}
 
     def blend(self, mats, prof):

@@ -18,9 +18,11 @@ if [ ! -f $L ] || [ $GBA/galaxy.gba -nt $L ] || [ tools/convert.py -nt $L ] || [
     for s in observatory honeyhive goodegg honeyhive_tower beachbowl freezeflame buoybase deepdark gustygarden astrodome; do
         python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s & done; finish
 fi
-mkdir -p nitrofs/models
-for m in mario mariobee ghostmario pipe; do [ nitrofs/models/$m.bin -nt tools/hires.py ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
-[ nitrofs/objects.s -nt tools/objects.py ] || python3 -B tools/objects.py .. nitrofs $GBA/galaxy.gba build/symbols.txt
+mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and their animations
+for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck"; do
+    for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
+done
+[ nitrofs/objects.s -nt tools/objects.py ] && [ nitrofs/objects.s -nt $POSES ] || python3 -B tools/objects.py .. nitrofs $GBA/galaxy.gba build/symbols.txt
 ARCH="-march=armv5te -mtune=arm946e-s -mthumb"; FLAGS="$ARCH -O2 -std=gnu11 -ffunction-sections -fdata-sections -fno-common $DEFS"
 if [ ! -f build/assets.o ] || [ tools/split_assets.py -nt build/assets.o ] || [ $GBA/assets/assets.s -nt build/assets.o ]; then
     python3 -B tools/split_assets.py $GBA/assets/assets.s build/assets_ds.s

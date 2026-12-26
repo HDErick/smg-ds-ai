@@ -21,6 +21,7 @@ typedef struct {
     bool active, loops;
 } Voice;
 static Voice g_voice[SND_VOICES];
+#define CHANNEL(voice) ((voice) < 3 ? (voice) : (voice) + 1)      // channel 3 is left for recording (snd_test)
 static const s16 filters[16][2] = SOUND_FILTERS;
 
 void snd_init(void) {
@@ -87,17 +88,17 @@ void snd_play(int voice, const void* blob, int period, int volume) {
     v->s1 = v->s2 = 0;
     v->played = v->written = v->rest = 0;
     v->period = period * 2;          // the processor clock runs at twice the sound clock
-    produce(v, 2048);
+    produce(v, voice < SND_EFFECT ? 2048 : 1024);    // several effects may start in one frame
     v->last = ds_ticks();
     v->active = true;
-    soundPreparePcm(voice | SOUND_START, volume, 64, period, SoundMode_Repeat, SoundFmt_Pcm16, v->ring, 0, RING / 2);
+    soundPreparePcm(CHANNEL(voice) | SOUND_START, volume, 64, period, SoundMode_Repeat, SoundFmt_Pcm16, v->ring, 0, RING / 2);
 }
 
 void snd_stop(int voice) {
-    if (g_voice[voice].active) soundStop(1u << voice);
+    if (g_voice[voice].active) soundStop(1u << CHANNEL(voice));
     g_voice[voice].active = false;
 }
-void snd_volume(int voice, int volume) { soundChSetVolume(voice, volume); }
+void snd_volume(int voice, int volume) { soundChSetVolume(CHANNEL(voice), volume); }
 bool snd_playing(int voice) { return g_voice[voice].active; }
 
 void snd_update(void) {
@@ -111,7 +112,8 @@ void snd_update(void) {
         if (!v->loops && v->played > v->data_end + MARGIN) { snd_stop(i); continue; }
         if (v->written < v->played + MARGIN) v->written = (v->played + 2 * MARGIN) & ~(SOUND_BLOCK - 1u);   // fell behind
         u32 room = v->played + RING - MARGIN - v->written;
-        if ((s32)room > 0) produce(v, (room > 768 ? 768 : room) & ~(SOUND_BLOCK - 1u));
+        u32 most = i < SND_EFFECT ? 768 : 384;
+        if ((s32)room > 0) produce(v, (room > most ? most : room) & ~(SOUND_BLOCK - 1u));
     }
 }
 
@@ -120,7 +122,7 @@ void snd_update(void) {
 const char* snd_test(void) {
     enum { N = 256, WINDOW = 96 };
     static s16 heard[N] ALIGN(32);
-    static char text[200];
+    static char text[60 * (SND_VOICES + 1)];
     static u32 at[SND_VOICES], frame;
     static s16 kept[SND_VOICES][RING];
     char* t = text;

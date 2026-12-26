@@ -1,13 +1,13 @@
-"""Makes the detailed Marios and the pipe from the original models on the disc, simplified only as far as the DS needs.
-usage: hires.py <smg-gba folder> <output folder> [mario|mariobee|ghostmario|pipe]
+"""Makes the detailed Marios, Rosalina, the bosses, the pipe and the energy ball of the Observatory from the original models on the disc, simplified only as far as the DS needs.
+usage: hires.py <smg-gba folder> <output folder> [mario|mariobee|ghostmario|pipe|core|rosetta|dinopackun|...]
 
 The game animates Mario as 140 points. Every point of the detailed Mario is a weighted sum of a few of those, fitted
 over a sample of all his animation frames against the original skeleton, so every animation and blend keeps working."""
 import heapq, json, math, multiprocessing, os, struct, sys, time, zlib
 
 GBA, OUT = sys.argv[1], sys.argv[2]
-WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe"]
 sys.path.insert(0, os.path.join(GBA, "tools/asset_construction"))
+import figures as F
 import figures_j3d as J
 import mario_figure as MF
 import textures_gx as GX
@@ -29,7 +29,7 @@ def unit(a):
 # --- mesh: points welded over all shapes; a corner is (point, material, uv) ------------------------------------------
 class Mesh:
     def __init__(self, model):
-        self.pos, self.skin, self.faces = [], [], []
+        self.pos, self.skin, self.faces, self.paint = [], [], [], {}      # paint: colours of the original's corners, by point
         ids = {}
         for (mat, verts, tris), placed in zip(model.shapes, J.bind_geometry(model)):
             corner = []
@@ -38,6 +38,7 @@ class Mesh:
                 key = (tuple(round(x, 2) for x in p), skin)
                 if key not in ids:
                     ids[key] = len(self.pos); self.pos.append(tuple(p)); self.skin.append(dict(skin))
+                if 11 in att and 11 in model.arrays: self.paint.setdefault(ids[key], []).append(model.arrays[11][att[11]])
                 uv = model.arrays[13][att[13]] if 13 in att else (0.0, 0.0)
                 corner.append((ids[key], mat, (round(uv[0], 4), round(uv[1], 4))))
             for a, b, c in tris:                                  # the console's front faces run clockwise
@@ -277,8 +278,8 @@ def fit_some(job, even=0.0012):
     """For each target point: weights (sum 1) of LINKS source points that follow it best over all frames."""
     targets, frames, rest_sources, rest_targets, source_bones, target_bones, mine = job
     out = []
-    noise = len(frames) * 3 * even ** 2       # keeps the weights small
     for t in mine:
+        noise = len(frames) * 3 * even ** 2       # keeps the weights small
         order = sorted(range(len(rest_sources)), key=lambda i: dot(*[sub(rest_sources[i], rest_targets[t])] * 2))
         same = [i for i in order if source_bones[i] == target_bones[t]]
         base = (same or order)[0]
@@ -298,6 +299,9 @@ def fit_some(job, even=0.0012):
         while len(keep) < min(n, LINKS + 1): keep = max(gain(keep + [k]) for k in range(n) if k not in keep)[1]
         while len(keep) > LINKS - 1: keep = max(gain([x for x in keep if x != k]) for k in keep)[1]
         w = solve(A, B, keep)
+        while max(map(abs, w + [1 - sum(w)])) > 4:                # they are stored with 16 bits, 4096 for 1
+            for i in range(n): A[i][i] += noise
+            noise *= 2; w = solve(A, B, keep)
         sq = [sum(cols[k][r] * x for k, x in zip(keep, w)) - rhs[r] for r in range(len(rhs))]
         q = [round(x * 4096) for x in w]
         out.append(([(others[k], x) for k, x in zip(keep, q)] + [(base, 4096 - sum(q))], [sum(x * x for x in sq[r:r + 3]) for r in range(0, len(sq), 3)]))
@@ -312,7 +316,7 @@ def fit(name, targets, frames, rest_sources, rest_targets, source_bones, target_
     wrong = [x for _, e in done for x in e]
     print("%s: points follow the original within %.1f mm on average, %.1f mm at worst (he is 600 mm tall)" % (
         name, 1000 * math.sqrt(sum(wrong) / len(wrong)), 1000 * math.sqrt(max(wrong))))
-    return [l for l, _ in done]
+    return [l for l, _ in done], [sorted(e)[int(len(e) * 0.97)] ** 0.5 for _, e in done]      # and how far each strays, but for its worst moments
 
 
 # --- Mario, with and without his bee suit, and his ghost -------------------------------------------------------------
@@ -378,7 +382,7 @@ def character(name):
             sources.append(load("k_%s_%02d.obj" % (clip, i)))
             targets.append([MF.skin(pose, list(mesh.skin[p]), list(mesh.skin[p].values()), tuple(x * SCALE for x in mesh.pos[p])) for p in used])
     main = lambda bones, weights: max(zip(weights, bones))[1]
-    links = fit(name, targets, sources, load(name + "_base.obj"), [tuple(x * SCALE for x in mesh.pos[p]) for p in used],
+    links, _ = fit(name, targets, sources, load(name + "_base.obj"), [tuple(x * SCALE for x in mesh.pos[p]) for p in used],
                 [main(b, [q / 1e8 for q in w] + [1 - sum(w) / 1e8]) for b, w, _ in meta["groups"]["0"]],
                 [main(list(mesh.skin[p]), list(mesh.skin[p].values())) for p in used])
     points = [game(mesh.pos[p]) for p in used]
@@ -433,6 +437,140 @@ def sky(p):
     return round((p[0] - p[1] * .5) * 1.7) & 0xFFFF | (round((p[2] + p[1] * .3) * 1.7) & 0xFFFF) << 16
 
 
+# --- Rosalina and the bosses: like Mario, but skeleton and animations come from the recipe of the game's own figure -----
+# image_of: the picture of each material; materials without one are left out. -1: no picture, `tint` is the colour.
+# light: makes the pictures brighter (times, plus), for the shine that the console lays over them.
+# plain: materials that do not use the painted shading of the original's corners.
+# only: materials shown in one look of the figure, else in all. ahead: moves eyes and lids out of the face, in original units.
+FITTED = {
+    # 0 1 eyeballs, 2 dress, 3 crown, 4 hair, 5 skin, 6 wand, 7 eyelids
+    "rosetta": dict(target=880, importance={0: 2000.0, 1: 2000.0, 2: 0.6, 3: 1.5, 4: 1.2, 5: 2.5, 7: 40.0},
+                    pictures=[("Rosetta_all", 128, 128), ("Rosetta_clothe", 128, 128), ("Rosetta_eye_Lid.0", 64, 64), ("Rosetta_eyeball", 64, 64)],
+                    image_of={0: 3, 1: 3, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 2}, ahead={7: 0.5, 0: 0.3, 1: 0.3}, bright=(2, 3), holes=(2,)),
+    # Dino Piranha. 0 body, 1 2 petals (a figure of their own in the game), 3 head, 4 lips, 5 mouth
+    "dinopackun": dict(target=700, light=(1.2, 0), importance={3: 1.5, 4: 1.3}, pictures=[("DinoPackunBody", 128, 64), ("DinoPackunHead", 128, 128)], image_of={0: 0, 3: 1, 4: 1, 5: 0},
+                       cut=lambda p: p[2] < -1.05),       # the tail: the game draws it in pieces
+    # King Kaliente. 0 body, 1 2 5 jewels, 3 cloak, 4 crown
+    "otaking": dict(target=740, importance={1: 3.0, 2: 3.0, 5: 3.0, 4: 1.5}, pictures=[("OtaKingBody", 128, 128), ("Crown", 64, 64)],
+                    image_of={0: 0, 1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plain=(0,), shade=(0.68, 0.24, 0.16), tint={0: (1.0, 0.68, 0.6), 4: (1.7, 1.45, 0.7)}, light=(1.3, 0)),
+    # Mandibug with its child on the back, look 1 without. Child: 0 body, 1 15 eyes, 3 shell, 11 to 14 feet
+    "stinkbugparent": dict(target=760, light=(1.25, 0), importance={1: 4.0, 15: 4.0, 2: 4.0, 10: 4.0, 3: 1.5}, pictures=[("StinkBugSmallBody", 128, 128), ("StinkBugSmallEye", 32, 32), ("StinkBugChildEye", 32, 32)],
+                           image_of={0: 0, 1: 2, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 1, 11: 0, 12: 0, 13: 0, 14: 0, 15: 2},
+                           looks=2, only={0: 0, 1: 0, 3: 0, 11: 0, 12: 0, 13: 0, 14: 0, 15: 0}),
+    # Bugaboom. 0 body and legs, 1 6 eyes, 2 7 eyelids, 3 5 fangs, 4 shell
+    "bossstinkbug": dict(target=690, light=(1.25, 0), importance={1: 3.0, 6: 3.0, 2: 3.0, 7: 3.0, 3: 2.0, 5: 2.0}, pictures=[("BossFartBugBody", 128, 128), ("BossFartBugEye", 64, 64), ("BossFartBugFang", 64, 64)],
+                         image_of={0: 0, 1: 1, 2: 1, 3: 2, 4: 0, 5: 2, 6: 1, 7: 1}),
+    # Baron Brrr. 0 body, 1 crown
+    "icemerameraking": dict(target=700, light=(1.5, 30), importance={}, pictures=[("IceMerameraKingBody", 128, 128)], image_of={0: 0, 1: 0}),
+    # Major Burrows. 0 skin, 1 eyes, 2 to 5 faces (angry, careless, crying, normal), 6 helmet, 7 claws, 8 fur, 9 to 12 fur around the faces
+    "dodoryu": dict(target=780, light=(1.25, 0), importance={1: 6.0, 5: 1.5}, pictures=[("FurDodoryuBody_Mat_vBody", 128, 128), ("FurDodoryuFaceNormal_Mat_vBody", 64, 64), ("DodoryuEye.1", 32, 32)],
+                    image_of={0: 0, 1: 2, 5: 1, 6: 0, 7: 0, 8: 0, 12: 1}),
+    # Kamella. 0 robe, 1 skin, 2 beak and claws, 3 hem, 8 jewel of the staff, 9 staff
+    "bosskameck": dict(target=730, light=(1.4, 8), importance={1: 1.5, 2: 1.5, 9: 0.6}, pictures=[("BossKameckBody", 128, 128), ("kameck_stick1", 32, 32)],
+                       image_of={0: 0, 1: 0, 2: 0, 3: 0, 8: -1, 9: 1}, tint={8: (0.9, 0.1, 0.1)}),
+}
+HIDE = 0xFFFFFFFF             # instead of a texture: not in this look
+
+
+def fitted(name):
+    this = FITTED[name]; image_of, looks = this["image_of"], this.get("looks", 1)
+    pak = read_pak(os.path.join(GBA, "asset_construction/figures/figures.pak"))
+    cfg = next(c for c in json.loads(pak["index.json"]) if c["name"] == name)
+    fig = F.Figure(dump, cfg, {k: pak.get(k + "/" + name, b"") for k in "mkuf"})
+    for f in cfg["files"]: fig.build(f)
+    model, skin = fig.srcs[0].model, fig.skin
+    posed = any(op[0] == "v" and op[2].get("posed") for f in cfg["files"] if f["n"] == name + ".obj" for op in f["prog"])
+    mesh = Mesh(model); mesh.faces = [f for f in mesh.faces if f[0][1] in image_of and not any(this.get("cut", lambda p: False)(fig.fwd(mesh.pos[c[0]])) for c in f)]; first = len(mesh.faces)
+    mesh.simplify(this["target"], 40.0, this["importance"])
+    ahead = this.get("ahead", {})
+    for p, d in {c[0]: ahead[c[1]] for f in mesh.faces for c in f if c[1] in ahead}.items():
+        x, y, z = mesh.pos[p]; mesh.pos[p] = (x, y, z + d)
+    used = sorted({c[0] for f in mesh.faces for c in f}); number = {p: i for i, p in enumerate(used)}
+    per = {}
+    for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
+    print("%s: %d of %d triangles; per material %s" % (name, len(mesh.faces), first, sorted(per.items())))
+    folder = os.path.join(GBA, "build/constructed/assets/figures", name)
+    load = lambda n: [tuple(map(float, l.split()[1:4])) for l in open(os.path.join(folder, n)) if l.startswith("v ")]
+    keys = cfg["keys"][::max(1, len(cfg["keys"]) // 70)]
+    sources, poses = [load(k[0]) for k in keys], [fig.pose(tuple(k[1:4]) + ((tuple(tuple(o) for o in k[4]),) if len(k) > 4 else ())) for k in keys]
+    bone = lambda s: max((w, j) for j, w in s)[1] if s else -1
+    weights = lambda p: tuple(mesh.skin[p].items())
+    rest = load(name + ".obj"); size = max(max(p[k] for p in rest) - min(p[k] for p in rest) for k in range(3))
+    stand = {p: mesh.pos[p] for p in used}
+    if skin["bkey"]:                                              # the game's figure stands in one of the poses
+        mats = fig.pose(skin["bkey"])
+        for p in used:
+            if posed: stand[p] = fig.skin_point(mats, weights(p), mesh.pos[p])
+            else:
+                m = fig.blend(mats, weights(p))
+                if m and abs(F.det3(m)) > 1e-12: mesh.pos[p] = F.mat_apply(F.mat_inv(m), mesh.pos[p])
+    source_bones = [bone(s) for s in skin["weights"]]
+    def follow(points):
+        targets = [[fig.fwd(fig.skin_point(mats, weights(p), mesh.pos[p])) for p in points] for mats in poses]
+        links, off = fit(name, targets, sources, rest, [fig.fwd(stand[p]) for p in points], source_bones, [bone(weights(p)) for p in points])
+        return dict(zip(points, zip(links, off)))
+    # Some small bones, of cuffs and feet, have no counterpart in the game's figure: there the points go with the next larger bone, if that is better
+    best, fixed, gone = follow(used), set(), {}
+    def parent(j):
+        j = model.joint_parent[j]
+        while j in gone: j = gone[j]
+        return j
+    while True:
+        lost = {bone(weights(p)) for p in used if best[p][1] > 0.04 * size} - fixed
+        up = {j: parent(j) for j in lost if parent(j) > 0}
+        if not up: break
+        moved = [p for p in used if set(mesh.skin[p]) & set(up)]; old = {p: mesh.skin[p] for p in moved}
+        for p in moved:
+            new = {}
+            for j, w in mesh.skin[p].items(): new[up.get(j, j)] = new.get(up.get(j, j), 0) + w
+            mesh.skin[p] = new
+        now, better = follow(moved), False
+        for j in up:
+            mine = [p for p in moved if bone(tuple(old[p].items())) == j]
+            before, after = (sum(b[p][1] for p in mine) for b in (best, now))
+            print("%s: bone %d with %d: %d points, %.0f mm instead of %.0f" % (name, j, up[j], len(mine), 1000 * after / len(mine), 1000 * before / len(mine)))
+            if after < 0.8 * before: best.update((p, now[p]) for p in mine); better = True; gone[j] = up[j]
+            else:
+                fixed.add(j)
+                for p in mine: mesh.skin[p] = old[p]
+        for p in moved:
+            if bone(tuple(old[p].items())) not in up: mesh.skin[p] = old[p]
+        if better: fixed.clear()                                  # with a parent that moved up itself it may work now
+    left = [p for p in used if best[p][1] > 0.04 * size]
+    print("%s: %.1f%% of its size off on average, %d points more than 4%%: bones %s, worst %.1f%%" % (name, 100 * sum(b[1] for b in best.values()) / len(used) / size, len(left),
+          sorted({bone(weights(p)) for p in left}), 100 * max(b[1] for b in best.values()) / size))
+    links = [best[p][0] for p in used]
+    data = dump.load(cfg["src"][0]); heads = GX.j3d_texture_headers(data); images = []
+    for n, tw, th in this["pictures"]:
+        w, h, px = GX.bti_levels(data, heads[model.texture_names.index(n)], False)[0]; images.append(shrink(px, w, h, tw, th))
+        if len(images) - 1 not in this.get("holes", ()): images[-1] = [c or tuple(px[k * 4:k * 4 + 3]) for c, k in zip(images[-1], ((y * h // th) * w + x * w // tw for y in range(th) for x in range(tw)))]
+    gain, lift = this.get("light", (1.0, 0))
+    images = [[c and tuple(min(255, round(x * gain) + lift) for x in c) for c in im] for im in images]
+    palette, images = quantise(images, 255)
+    texels, words, groups = b"", {-1: 0}, []
+    for i, ((n, w, h), im) in enumerate(zip(this["pictures"], images)):
+        words[i] = len(texels) >> 3 | (w.bit_length() - 4) << 20 | (h.bit_length() - 4) << 23 | 4 << 26 | (1 << 29 if i in this.get("holes", ()) else 0)
+        head = heads[model.texture_names.index(n)]
+        for k in (0, 1):
+            u = [c[2][k] for f in mesh.faces for c in f if image_of[c[1]] == i]
+            if u and (min(u) < -0.02 or max(u) > 1.02) and data[head + 6 + k]: words[i] |= (1 << 16 | (1 << 18 if data[head + 6 + k] == 2 else 0)) << k
+        texels += im
+
+    def corner(c):
+        n = mesh.normal[c[0]]; i = image_of[c[1]]; _, w, h = this["pictures"][i] if i >= 0 else (0, 0, 0)
+        l = 1.0 if i in this.get("bright", ()) else light[0] + light[1] * n[1] + light[2] * n[2]
+        paint = mesh.paint.get(c[0]); paint = [sum(p[k] for p in paint) / len(paint) / 255 for k in range(3)] if paint and name != "rosetta" and c[1] not in this.get("plain", ()) else (1, 1, 1)
+        return number[c[0]], rgb15([max(0.0, min(1.0, l * a * b)) for a, b in zip(paint, this.get("tint", {}).get(c[1], (1, 1, 1)))]), \
+            (round(c[2][0] * w * 16) & 0xFFFF) | (round(c[2][1] * h * 16) & 0xFFFF) << 16
+    only, light = this.get("only", {}), this.get("shade", (0.80, 0.17, 0.09))           # all around, from above, from the front
+    for i, look in sorted({(image_of[f[0][1]], only.get(f[0][1], -1)) for f in mesh.faces}):
+        groups.append(([words[i] if look in (-1, k) else HIDE for k in range(looks)],
+                       strips([tuple(corner(c) for c in f) for f in mesh.faces if (image_of[f[0][1]], only.get(f[0][1], -1)) == (i, look)])))
+    if len(used) > 480 or len(rest) > 256: sys.exit("%s: too many points" % name)
+    blob = b"".join(struct.pack("<%dI" % LINKS, *((w & 0xFFFF) << 16 | i * 8 for i, w in l)) for l in links)
+    write(name, [None] * len(used), blob, len(rest), groups, texels, struct.pack("<256H", *([0] + [rgb15([x / 255 for x in c]) for c in palette] + [0] * (255 - len(palette)))), looks)
+
+
 # --- the pipe: shaded by its own shape instead of the console's reflection picture ------------------------------------
 def pipe():
     mesh = Mesh(J.Model(dump.load("ObjectData/EarthenPipe.arc:earthenpipe.bdl")))
@@ -452,7 +590,36 @@ def pipe():
     write("pipe", [game(mesh.pos[p]) for p in used], b"", 0, [((0, 0, 0), strips(tris))])
 
 
+# --- the energy ball in the middle of the Observatory: its noise picture and its seven looks, one per Grand Star -------
+def core():
+    arc = dump.arc("ObjectData/AstroCore.arc"); files = {p.split("/")[-1].lower(): b for p, b in arc.files}
+    data = files["astrocore.bdl"]; w, h, px = GX.bti_levels(data, GX.j3d_texture_headers(data)[0], False)[0]
+    assert (w, h) == (128, 128)
+    grey = px[::4]; lo, hi = min(grey), max(grey)
+    step = [round((v - lo) * 15 / (hi - lo)) for v in grey]
+    texels = bytes(step[i] | step[i + 1] << 4 for i in range(0, len(step), 2))
+    looks = b""
+    for n in range(7):
+        b = files["revival%d.brk" % n]; at = 0x20; u = lambda o: struct.unpack_from(">H", b, o)[0]; u32 = lambda o: struct.unpack_from(">I", b, o)[0]
+        table, index, names, tracks = at + u32(at + 0x20), at + u32(at + 0x28), at + u32(at + 0x30), [at + u32(at + 0x38 + 4 * k) for k in range(3)]
+        colour = {}
+        for i in range(u(at + 12)):
+            e = table + 28 * i; o = names + u(names + 4 + 4 * i + 2); name = b[o:b.index(b"\0", o)].decode(); v = []
+            for k in range(3):                                    # the last key of each channel
+                count, first, kind = struct.unpack_from(">3H", b, e + 6 * k)
+                v.append(max(0, min(255, struct.unpack_from(">h", b, tracks[k] + 2 * (first + ((count - 1) * (3 if kind == 0 else 4) + 1 if count > 1 else 0)))[0])))
+            colour[name[0], b[e + 24]] = v
+        b = files["revival%d.bck" % n]; count, first, kind = struct.unpack_from(">3H", b, at + u32(at + 0x14))
+        size = struct.unpack_from(">f", b, at + u32(at + 0x18) + 4 * (first + ((count - 1) * (3 if kind == 0 else 4) + 1 if count > 1 else 0)))[0]
+        t = [(lo + (hi - lo) * i / 15) / 255 for i in range(16)]
+        ramp = [rgb15([min(1.0, 2 * (x + (y - x) * f) / 255) for x, y in zip(colour["C", 0], colour["C", 1])]) for f in t]
+        looks += struct.pack("<16H", *ramp) + bytes(colour["G", 0] + colour["N", 0] + colour["N", 1]) + struct.pack("<BH", 0, round(size / 3 * 540))
+        print("core %d: radius %d, colours %s" % (n, round(size / 3 * 540), colour))
+    with open(os.path.join(OUT, "core.bin"), "wb") as f: f.write(looks + texels)
+
+
+WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe", "core"] + list(FITTED)
 os.makedirs(OUT, exist_ok=True)
 if __name__ == "__main__":
     for w in WHAT:
-        t = time.time(); pipe() if w == "pipe" else character(w); print("%s took %d s" % (w, time.time() - t))
+        t = time.time(); {"pipe": pipe, "core": core, **{n: lambda n=n: fitted(n) for n in FITTED}}.get(w, lambda: character(w))(); print("%s took %d s" % (w, time.time() - t))

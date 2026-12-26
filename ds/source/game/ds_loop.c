@@ -140,7 +140,8 @@ static void panel_update(const char* report){
 }
 
 #ifdef LOOK_AT
-// Test aid: {object type, which one, distance, height, seconds to hold Mario there}; the camera watches it from that far.
+// Test aid: {object type, which one, distance, height, seconds to hold Mario there, how high to look (then he is out of the way)};
+// the camera watches it from that far.
 static void look_at(void){
     static const int want[] = {LOOK_AT};
     static int found = -2;
@@ -155,8 +156,10 @@ static void look_at(void){
     }
     const StageObject* o = &g_game.stage.objects[found];
     v3 at = V3(o->position[0], o->position[1], o->position[2]), up = v3_from_i16(o->up), front = v3_from_i16(o->front);
-    v3 eye = v3_add(at, v3_add(v3_scale14(front, want[2]), v3_scale14(up, want[3])));
-    if(g_game.tick < (uint32_t)want[4] * 60) mario_reset(v3_add(at, v3_scale14(front, want[2] / 2)), up, front);
+    int lift = sizeof want / sizeof *want > 5 ? want[5] : 0;
+    v3 eye = v3_add(at, v3_add(v3_scale14(front, want[2]), v3_scale14(up, want[3] + lift)));
+    if(g_game.tick < (uint32_t)want[4] * 60) mario_reset(v3_add(at, v3_scale14(front, lift ? want[2] + 500 : want[2] / 2)), up, front);
+    at = v3_add(at, v3_scale14(up, lift));
     Camera* c = &g_game.camera;
     c->position = eye;
     c->target = at;
@@ -331,7 +334,7 @@ int main(void){
         dt = fx_min(elapsed >> 6, FXC(1.0f / 8.0f));
         ds_step("saving");
         progress_store();
-        if(g_frame_had_load) rom_cache_grow(512 << 10);
+        if(g_frame_had_load) rom_cache_grow(200 << 10);
         if(g_frame_had_load){
             dt = 5;
             remainder = 0;

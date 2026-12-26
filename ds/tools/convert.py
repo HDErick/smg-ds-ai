@@ -356,6 +356,7 @@ def convert_mesh(m, textures, means, scrolls):
     for leaf in range(h["leaf_n"]):
         first_segment.append(len(segments)); groups = collections.defaultdict(list)
         for (_, n, missions, flags, corners, picture, material, tinted), classes in leaves[leaf]:
+            if material == "core:unlit": continue      # the Observatory's energy ball: gx_core in render.c draws it
             kind = 0
             if missions == 63: missions = 0       # all of them
             if flags & 4:
@@ -446,7 +447,7 @@ def main():
         near_parts, drawn, sent = convert_mesh(near, textures, means, scrolls)
         far_parts = convert_mesh(far, textures, means, scrolls)[0] if far else [b""] * 4
         if len(scrolls) > 4: sys.exit("too many scrolling speeds")
-        if len(textures.texels) > 0x30000 or len(textures.palettes) > 0xF000: sys.exit("%s: textures too large" % name)
+        if len(textures.texels) > 0x20000 or len(textures.palettes) > 0xF000: sys.exit("%s: textures too large" % name)
         parts = near_parts + far_parts + [bytes(textures.palettes), bytes(textures.texels)]
         at, offsets = 128, []
         for p in parts: offsets.append(at); at += len(p)

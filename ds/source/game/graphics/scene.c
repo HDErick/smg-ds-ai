@@ -119,6 +119,9 @@ static void scene_draw_stage(bool far){
     gx_stage_queue(far, g_visible_leaves, n, g_game.scenario, g_game.time);
 }
 
+#ifndef CORE_LOOK
+#define CORE_LOOK 6                  // until there is progress to follow, as big as at the end of the game
+#endif
 __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* game){
     CameraView view;
     STAT(0);
@@ -152,6 +155,10 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
     scene_draw_stage(false);
     if(g_has_far_stage) scene_draw_stage(true);
     oceanbowl_queue(&view);
+    if(game->stage_index == STAGE_OBSERVATORY){
+        static const int32_t middle[3] = {0, 0, 1075};
+        gx_core(middle, CORE_LOOK);
+    }
     STAT(3);
     gx_frame_end();
 }

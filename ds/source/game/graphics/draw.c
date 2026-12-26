@@ -71,7 +71,7 @@ static bool figure_black_is_hole(const FigureHeader* model){
 #ifdef GALLERY
 static bool g_gallery_new;
 #endif
-#define DETAILED_DEPTH 10000     // a quarter of that in world units: Mario is a dozen pixels tall there
+#define DETAILED_DEPTH 10000     // a quarter of that in world units: Mario is a dozen pixels tall there; bosses are larger
 __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Figure* figure, const CameraView* cv){
     FigureHeader model;
     rom_read(&model, figure->model, sizeof model);
@@ -90,7 +90,8 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     int detailed = figure->model == (const FigureHeader*)figure_mario ? GX_MARIO
                  : figure->model == (const FigureHeader*)figure_mariobee ? GX_BEE
                  : figure->model == (const FigureHeader*)figure_ghostmario ? GX_GHOST
-                 : figure->model == (const FigureHeader*)figure_earthenpipe ? GX_PIPE : -1;
+                 : figure->model == (const FigureHeader*)figure_earthenpipe ? GX_PIPE
+                 : g_local_figure && figure->model == (const FigureHeader*)g_local_figure ? GX_LOCAL : -1;
     // objects and enemies: the rounder version while they are large on the screen
     bool fine = !lod && detailed < 0 && !g_figure_order && !g_additive_rows && view_origin.z < (height * FINE_DEPTH >> 8) * gx_fine() && gx_has_object(figure->model);
 #ifdef GALLERY
@@ -99,12 +100,14 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
 #ifdef OLD_MODELS
     detailed = -1; fine = false;
 #endif
-    if(detailed >= 0 && !g_figure_order && !g_additive_rows && view_origin.z < DETAILED_DEPTH){
+    if(detailed >= 0 && !g_additive_rows && view_origin.z < (detailed == GX_LOCAL ? 4 : 1) * DETAILED_DEPTH){
         int look = detailed == GX_MARIO && figure == &g_game.player.figure ? mario_power_mode() - 1 : 0;
+        int count;
+        if(g_figure_order && g_figure_order(figure, 0, false, &count)) look = 1;       // the Mandibug without its child
         STAT_LESS(7);
         uint32_t sky = 0;
         if(detailed == GX_GHOST) rom_read(&sky, model_textures(figure->model), sizeof sky);
-        gx_model(detailed, look > 0 && look < 3 ? look : 0, sky, pose, m, &figure->transform.o.x);
+        gx_model(detailed, look < 0 || look > 2 ? 0 : look, sky, pose, m, &figure->transform.o.x);
         STAT(7);
         return;
     }

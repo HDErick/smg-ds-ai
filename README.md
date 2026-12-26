@@ -6,9 +6,11 @@ It targets a **regular DS** (4 MB of memory), not only the DSi.
 The game code is the one from smg-gba. This fork replaces its software renderer with the 3D hardware of the DS and adds:
 
 - 256x192 picture, 2D hardware for skies, fades and the HUD
-- more detailed Mario (also as Bee, Fire, Ice and Cosmic Mario), pipes, objects and enemies, and a longer draw distance
+- more detailed Mario (also as Bee, Fire, Ice and Cosmic Mario), Rosalina, bosses, pipes, objects and enemies, and a longer draw distance
+- the original's painted light and shadows on the levels, and rounder ground
+- the glowing energy ball of the Comet Observatory
 - the stylus as star pointer, and the pause menu on the lower screen
-- music and sound effects on the DS sound hardware
+- music and up to four sound effects at once on the DS sound hardware
 
 **This project contains only code. It contains no assets.** Every model, texture, sound and line of text is made on your computer
 from your own copy of the game during the build. No ROM is offered here: please don't ask for one, and don't share the `.nds` you build,

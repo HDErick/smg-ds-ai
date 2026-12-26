@@ -8,7 +8,14 @@ Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), draw
 GBA software renderer.
 
 **Where it stands:** 7 of 42 galaxies, 38 of 120 stars, and the Observatory with one working dome. Everything is open
-from the start; there is no story, no file select and no unlocking yet. Steps 4 to 9 are the way from there to the full game.
+from the start; there is no story, no file select and no unlocking yet. Steps 5 to 9 are the way from there to the full game.
+
+| Step | |
+|---|---|
+| 0 to 3: groundwork, Mario, levels, HUD, menus, sound | done |
+| 4: bosses, looks and speed of the galaxies that are in | done, except for checks on a real DS and by a person |
+| 5: title, save files, progression | **in progress** |
+| 6 to 9: converter for the other galaxies, story, the rest of the 120 stars, after the ending | to do |
 
 Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see
 step 4), where not everything has been checked.
@@ -59,7 +66,9 @@ step 4), where not everything has been checked.
 - [x] Title, conversations, galaxy map, mission select, star-get sequence, game over
 - [x] Skies, fades, black bars and the round wipe, all done by the 2D hardware
 - [x] Music: what the sound hardware puts out was recorded inside the emulator and matches the decoded track
-- [x] Sound effects play (one at a time, as on the GBA); the same recording check gave 85% in its one usable sample
+- [x] Up to four sound effects at once besides the music (the GBA version has one). Each has its own hardware channel. Mario's jump
+      and hurt sounds replace each other, and when all four are taken the least important, oldest one makes room.
+      Recorded in the emulator: all four heard together with the music, nothing clipped
 - [x] Saving to `smg-ds.sav` on the SD card: stars, lives, star bits, coins. Needs a flashcart or emulator with DLDI
 - [x] Someone listened: "sounds seem to work"
 - [x] The title camera circles Mario
@@ -67,7 +76,7 @@ step 4), where not everything has been checked.
       map and mission select (first tap points, second chooses). Cannons: the stylus aims, A shoots. Not tried yet: cannons
 
 
-## 4. Bosses and polish of the galaxies that are in (in progress)
+## 4. Bosses and polish of the galaxies that are in (done in melonDS, except where unticked)
 
 Every fight has to start, take damage, end, and hand over its star, with its cutscenes, music and frame rate checked.
 
@@ -79,7 +88,7 @@ Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the ar
 - [x] Baron Brrr (Freezeflame 1). Fell to 30 fps: the search for the ground asked too much of the collision each tick
 - [x] Major Burrows (Gusty Garden 2, daredevil run 4). The camera ran into the planet: its two camera types were missing
       in the level converter
-- [x] Kamella (Deep Dark 1, daredevil run 4). Fell to 30 fps: switches walked all objects, the camera sent out 40 rays a frame
+- [x] Kamella (Deep Dark 1, daredevil run 4), except that the bot does not always land the last hit. Fell to 30 fps: switches walked all objects, the camera sent out 40 rays a frame
 - [x] Drawing time won back, about 15% in ordinary views: each command word goes out with its parameters in one `stm` (follows the
       hardware rule below, and works on a real DS), objects are sent as triangle strips, textures and hidden
       ground are looked up directly, unchanging objects keep their converted points
@@ -91,7 +100,20 @@ Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the ar
 - [x] Rounder ground: up to 30% more triangles, placed where the original surface bends or its light changes. Good Egg 15%,
       Freezeflame 20%, Buoy Base none, because memory or time is used up there. Points move at most 12 units (Mario is about
       155 tall), as he still walks on the simple collision ground
-- [ ] The light and the rounder ground on a real DS
+- [x] The light and the rounder ground on a real DS
+- [x] Rosalina from the original model: 879 triangles instead of 248, with her own pictures (`tools/hires.py`)
+- [x] The seven bosses from the original models: 690 to 780 triangles instead of 194 to 400, with their own pictures and painted
+      shading (`FITTED` in `tools/hires.py`: one recipe each). A level loads only the model its mission needs
+      (`stage_load_model`), into the place Rosalina's has in the Observatory. Costs 0.4 to 1.2 ms a frame.
+      Not in: Burrows' other three faces, Dino Piranha's tail and petals (the game draws those as figures of their own)
+- [x] Rosalina's right arm: the GBA version plays `wait` and `talk`, leftovers on the disc for an older skeleton without her
+      wand, which twisted the arm up. Now `waita` and `talka`, as in the original (`STALE` in `tools/asset_construction/figures.py`,
+      so the GBA build has it too). All other figures were checked: their animations fit
+- [x] The energy ball of the Observatory (`gx_core` in `render.c`): flowing noise, glow and rings of light in the original's colours.
+      It has the original's seven sizes and colours, one per Grand Star; for now always the last, until step 5 counts them
+- [x] Memory: the reserve for character meshes never existed, as the compiler removed the `malloc` that measured it. Full
+      levels now keep about 190 KB free
+- [ ] The four effects, Rosalina, the bosses and the energy ball on a real DS
 - [ ] A few places still drop below 60 fps: around the tower of Buoy Base, two rooms of Freezeflame 3
 - [ ] Played by a person: the tour does not solve a mission (rabbits, penguin race, cages, ghost races),
       and nobody has listened to the boss music on the DS
@@ -106,7 +128,7 @@ Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the ar
       does not have that rule. Changed to one store per word, and with that it works on the DS
 - [x] Public fork, without any game assets: [smg-ds-ai](https://github.com/HDErick/smg-ds-ai)
 
-## 5. The frame of the game: menus, save files, progression
+## 5. The frame of the game: menus, save files, progression (in progress)
 
 Comes before new galaxies, so that each one added later drops into its place.
 
@@ -119,6 +141,7 @@ Comes before new galaxies, so that each one added later drops into its place.
 - [ ] Missions unlock one after the other; hidden stars and comets stay hidden until found
 - [ ] Prankster comets come and go by Petari's timetable (from 13 stars; purple comets after their own trigger)
 - [ ] All six domes, opened by Grand Stars, each with its own galaxies on the map; the Observatory lights up with them
+      (the energy ball: second argument of `gx_core` in `scene.c`)
 - [ ] Hungry Lumas: 400 to 1600 star bits for the seven galaxies they turn into
 - [ ] Pause menu and star list as in the original; the test menu, the level key and "everything open" become a build option
 - [ ] Galaxies not in the port yet are shown as such. Their stars must not block the way: the needed counts are lowered
@@ -253,7 +276,7 @@ by Deep Dark's ghost ship) still reach the limit for a frame now and then, and c
 ## Test options
 
 `DEFS="..." OUT=name bash build.sh`: `-DSTATS` (numbers on the lower screen), `-DFIRST_STAGE=n -DFIRST_MISSION=n`,
-`-DAUTOTEST={frame,keys},...`, `-DTEST_OPEN=statement`, `-DLOOK_AT=type,which,distance,height,seconds`,
+`-DAUTOTEST={frame,keys},...`, `-DTEST_OPEN=statement`, `-DLOOK_AT=type,which,distance,height,seconds[,lift]`, `-DCORE_LOOK=n` (energy ball, 0 to 6),
 `-DLOOK_MARIO=distance,height,sideways`, `-DAUTOTOUCH={frame,x,y},...` (x < 0: lifted), `-DTEST_TICK=statement`,
 `-DHOP=frames`, `-DSTATS -DSLOW` (the slowest frames), `-DOLD_MODELS`, `-DGALLERY=firstpage` (old and new objects side by side), `-DTITLE_SPEED=n`, `-DSWEEP=first,count`, `-DSTATS -DSOUND_TEST=1463` (1232 for effects).
 

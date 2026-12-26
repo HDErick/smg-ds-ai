@@ -48,8 +48,9 @@ void gx_view(const int32_t eye[3], const int32_t front14[3], const int32_t up14[
 int gx_stage_collect(bool far, uint16_t* leaves, int limit);      // fills in the leaves in view
 void gx_stage_queue(bool far, const uint16_t* leaves, int count, int mission, int32_t time);   // drawn at gx_frame_end, nearest first
 void gx_figure(const DsMesh* mesh, const int16_t (*pose)[3], const int32_t m[9], const int32_t origin[3]);
-enum { GX_MARIO, GX_BEE, GX_GHOST, GX_PIPE, GX_MODELS };
+enum { GX_MARIO, GX_BEE, GX_GHOST, GX_PIPE, GX_LOCAL, GX_MODELS };      // GX_LOCAL: the one a level brings along
 void gx_models_load(void);              // the detailed models, once at the start
+void gx_local_model(const char* name);  // that of a level, or none (NULL)
 // texture: one of the game's, 32x32, for models without their own; 0 = none
 void gx_model(int model, int look, uint32_t texture, const int16_t (*pose)[3], const int32_t m[9], const int32_t origin[3]);
 bool gx_has_object(const void* figure);     // is there a rounder version of this figure of the game?
@@ -66,6 +67,8 @@ typedef struct {                        // a picture that always faces the camer
     bool additive;                  // light added to the picture: here its brightness becomes its opacity
 } DsFlame;
 void gx_flame(const DsFlame* flame, const int32_t centre[3], int half_x, int half_y);
+// The energy ball in the middle of the Observatory. look: 0 to 6, as many Grand Stars as it got; it grows with them
+void gx_core(const int32_t centre[3], int look);
 void gx_water(int density);            // 0 = air, 1..127 = deep water that only dims, -1 = the usual blue haze
 void gx_frame_end(void);
 void gx_tune(uint32_t ticks);                                     // time the last frame took: moves the distance of full detail
@@ -81,7 +84,8 @@ void screen_window(const uint16_t* lines, bool sprites_outside);  // 160 lines o
 void screen_panel(const uint8_t* picture);                        // 240x160 picture for the lower screen
 
 // --- sound (sound.c) --------------------------------------------------------------------------------------------------
-enum { SND_MUSIC, SND_SUB_MUSIC, SND_EFFECT, SND_VOICES };
+#define SND_EFFECTS 4                     // sound effects at once
+enum { SND_MUSIC, SND_SUB_MUSIC, SND_EFFECT, SND_VOICES = SND_EFFECT + SND_EFFECTS };
 void snd_init(void);
 void snd_play(int voice, const void* blob, int period, int volume);   // clock ticks per sample, 0..2047
 void snd_stop(int voice);
