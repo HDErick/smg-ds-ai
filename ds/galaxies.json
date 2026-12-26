@@ -2,7 +2,9 @@
   "types": {
     "NoteFairy": "notefairy",
     "BlackHole": "blackhole",
-    "TimerCoinBlock": "timercoinblock"
+    "TimerCoinBlock": "timercoinblock",
+    "JumpBeamer": "jumpbeamer",
+    "ElectricRailMoving": "electricrailmoving"
   },
   "figures": {
     "note_red": {"model": "Note", "triangles": 60, "constant": [255, 20, 0]},
@@ -10,9 +12,14 @@
     "note_green": {"model": "Note", "triangles": 60, "constant": [40, 255, 0]},
     "note_cyan": {"model": "Note", "triangles": 60, "constant": [0, 240, 240]},
     "note_violet": {"model": "Note", "triangles": 60, "constant": [130, 110, 255]},
-    "blackhole": {"model": "BlackHole"}
+    "blackhole": {"model": "BlackHole"},
+    "beam_robot": {"model": "JumpBeamerBody", "triangles": 220},
+    "beam_robot_head": {"model": "JumpBeamerHead", "triangles": 200},
+    "beam_ring": {"model": "JumpBeamerBeam", "triangles": 120},
+    "sparks": {"model": "ElectricRailMoving", "triangles": 4}
   },
   "levels": {
-    "hurryscurry": {"galaxy": "BreakDownPlanetGalaxy", "music": "subarea", "near": 3000, "far": 600, "sky": "goodegg", "figures": 48}
+    "hurryscurry": {"galaxy": "BreakDownPlanetGalaxy", "music": "subarea", "near": 3000, "far": 600, "sky": "goodegg", "figures": 48},
+    "flipswitch": {"galaxy": "FlipPanelExGalaxy", "music": "subarea", "near": 5000, "far": 900, "sky": "goodegg", "figures": 32}
   }
 }

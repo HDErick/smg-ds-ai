@@ -3,6 +3,13 @@ static void star_appear_start(Actor* star, v3 from, bool star_camera, int music)
 static void new_objects_reset(void);
 static void new_objects_solid(void);
 static void new_objects_figures(const CameraView* view);
+static void beam_robot_init(Actor* a, const StageObject* o);
+static void beam_robot_think(Actor* a);
+static bool beam_robot_hidden(const Actor* a);
+static void puzzle_star_come(const Actor* a);
+static void sparks_init(Actor* a, const StageObject* o);
+static void sparks_think(Actor* a);
+static bool sparks_hidden(const Actor* a);
 static void note_fairy_init(Actor* a, const StageObject* o);
 static void note_fairy_think(Actor* a);
 static bool note_fairy_hidden(const Actor* a);

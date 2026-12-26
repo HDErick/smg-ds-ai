@@ -614,10 +614,12 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
     [OBJ_NOTEFAIRY] = {figure_note_red, 64, 0, 0, 0, .init = note_fairy_init, .think = note_fairy_think, .hidden = note_fairy_hidden},
     [OBJ_BLACKHOLE] = {figure_blackhole, 64, 0, 0, 1, .flags = KIND_OWN_SCALE | KIND_NO_POINTER | KIND_EXTENT_IN_RANGE,
                        .init = black_hole_init, .think = black_hole_think, .draw_extent = black_hole_extent},
+    [OBJ_JUMPBEAMER] = {figure_beam_robot, 64, 0, 0, 0, .flags = KIND_ENEMY, .init = beam_robot_init, .think = beam_robot_think, .hidden = beam_robot_hidden},
+    [OBJ_ELECTRICRAILMOVING] = {figure_sparks, 64, 0, 0, 0, .init = sparks_init, .think = sparks_think, .hidden = sparks_hidden},
     [OBJ_TIMERCOINBLOCK] = {figure_coinblock, 64, FX(0), FX(0), 0, .init = timer_coin_block_init, .think = timer_coin_block_think},
 """))
 edit("actors/actors.c",
-     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
+     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_JUMPBEAMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ELECTRICRAILMOVING] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
      ("mario_link_reset, fluff_reset,\n", "mario_link_reset, fluff_reset, new_objects_reset,\n"),
      ("    plant_extra_figures();\n}", "    plant_extra_figures();\n    new_objects_figures(view);\n}"))
 # more objects at once, and more of them drawn where galaxies.json asks for it ("figures")
@@ -649,4 +651,22 @@ static void collapse_think(Actor* a){
      ("    case CP_WAIT:\n        mappart_place_kcl(", "    case CP_WAIT:\n        if(!collapse_placed(a)) mappart_place_kcl("),
      ("        if(a->value >= 0 && mover_carries_mario(a->value)) actor", "        if(a->value >= 0 && collapse_under_mario(a)) actor"),
      ("        int time = actor_arg_or(a, 0, 140);\n        mappart_place_kcl(", "        int time = actor_arg_or(a, 0, 140);\n        if(!collapse_placed(a)) mappart_place_kcl("))
-edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_NOTEFAIRY:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
+# the spiked platform has a figure, but the table of the kinds does not name it: solid, never drawn
+edit("actors/actor_kinds.c", ("[OBJ_SIDESPIKEMOVESTEP] = {.flags", "[OBJ_SIDESPIKEMOVESTEP] = {figure_sidespikemovestepa, 64, 0, 0, 0, .flags"))
+# a spiked platform has 76 solid triangles: far from Mario they follow it every fourth tick only
+edit("actors/platforms/mapparts.c",
+     ("static void railmove_think(Actor* a){\n", """static bool railmove_solid_waits(const Actor* a){
+    int s = a->value;
+    if(a->type != OBJ_SIDESPIKEMOVESTEP || ((g_game.tick + a->stage_index) & 3) == 0) return false;
+    if(s < 0 || s >= g_col_dyn_sets_used || g_movers[s].key != a->stage_index || !g_movers[s].placed) return false;
+    v3 d = v3_sub(a->position, g_game.player.figure.position);
+    if(fx_abs(d.x) < FX(1200) && fx_abs(d.y) < FX(1200) && fx_abs(d.z) < FX(1200)) return false;
+    g_movers[s].used_tick = g_game.tick;
+    return true;
+}
+
+static void railmove_think(Actor* a){
+"""),
+     ("    a->position = v3_add(rail_position_at(rail, coord), a->velocity);\n    mappart_place(a);", "    a->position = v3_add(rail_position_at(rail, coord), a->velocity);\n    if(!railmove_solid_waits(a)) mappart_place(a);"))
+edit("actors/objects/flip_panel.c", ("            switch_set(actor_switch_key(a, SWITCH_A), true);\n            a->active = 0;", "            switch_set(actor_switch_key(a, SWITCH_A), true);\n            if(g_game.stage_index >= STAGE_HURRYSCURRY) puzzle_star_come(a);\n            a->active = 0;"))
+edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))

@@ -17,7 +17,7 @@ static const DsSave* save_file(int i){ return &files[i]; }
 static void save_store(int i, const DsSave* d){ files[i] = *d; }
 typedef struct KeyState KeyState;
 enum { GALAXY_HONEYHIVE, GALAXY_GOODEGG, GALAXY_BEACHBOWL, GALAXY_FREEZEFLAME, GALAXY_DEEPDARK, GALAXY_GUSTYGARDEN, GALAXY_BUOYBASE,
-       GALAXY_HURRYSCURRY, GALAXY_COUNT };
+       GALAXY_HURRYSCURRY, GALAXY_FLIPSWITCH, GALAXY_COUNT };
 enum { STAGE_OBSERVATORY, SCENE_PLAY = 0, SFX_MENU_OPEN = 0, DEBUG_MUSIC = 64, DEBUG_SOUND = 128, CAMERA_ZOOM_COUNT = 4 };
 static struct { uint32_t tick, stars_collected[48]; int stars_total, lives, star_bits, coins, stage_index, scene, stage_tick, camera, camera_zoom; } g_game;
 static int fx_max(int a, int b){ return a > b ? a : b; }

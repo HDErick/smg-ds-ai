@@ -14,10 +14,15 @@ static struct {
 } g_notes EWRAM_BSS;
 static bool g_black_holes_vanish;        // the star that comes makes them harmless
 
+// The rings of light that beam robots send out
+#define RINGS 6
+static struct { v3 at, up; fx radius, speed; int16_t left; } g_rings[RINGS] EWRAM_BSS;
+
 static void new_objects_reset(void){
     g_notes.owner = -1;
     g_notes.count = 0;
     g_black_holes_vanish = false;
+    memset(g_rings, 0, sizeof g_rings);
 }
 
 static void note_fairy_init(Actor* a, const StageObject* o){
@@ -216,11 +221,226 @@ static void timer_coin_block_think(Actor* a){
     }
 }
 
+// --- a figure that belongs to no object of its own --------------------------------------------------------------------------
+#define EXTRAS 24
+static Figure g_extras[EXTRAS] EWRAM_BSS;
+static int g_extras_n;
+static Figure* extra_figure(const uint8_t* model, v3 at, v3 up, v3 front){
+    if(g_extras_n >= EXTRAS || g_game.figure_count >= MAX_FIGURES) return NULL;
+    Figure* f = &g_extras[g_extras_n++];
+    figure_init(f, model);
+    f->position = at;
+    f->basis_up = up;
+    f->basis_front = v3_tangent14(front, up, V3(N14_ONE, 0, 0));
+    f->use_basis = true;
+    f->scale = V3(64, 64, 64);
+    f->transform_dirty = true;
+    return f;
+}
+static void extra_figure_show(Figure* f){
+    figure_update_transform(f);
+    g_game.figures[g_game.figure_count++] = f;
+}
+
+// --- beam robot: comes up when Mario is near and sends out rings to jump over. A hit turns it into a spring for a while ------
+// args speed of a ring, ticks it lasts. Switch B off: it stays a spring
+enum { ROBOT_DOWN = 64, ROBOT_RISE, ROBOT_WATCH, ROBOT_SPRING, ROBOT_SINK };
+#define ROBOT_HIGH FX(60)
+#define ROBOT_LOW FX(-130)
+#define ROBOT_MOVE 30                    // ticks to come up
+#define ROBOT_EVERY 150                  // ticks from ring to ring
+
+static bool beam_robot_stays_spring(const Actor* a){ return actor_has_switch(a, SWITCH_B) && !actor_switch_on(a, SWITCH_B); }
+static bool beam_robot_wanted(const Actor* a, fx range){
+    v3 d = v3_sub(g_game.player.figure.position, a->home);
+    return fx_abs(v3_dot14(d, a->up)) < FX(500) && v3_length_squared64(d) < (uint64_t)range * range;
+}
+static void beam_robot_init(Actor* a, const StageObject* o){
+    a->home = a->position;
+    a->position = v3_add(a->home, v3_scale14(a->up, ROBOT_LOW));
+    a->state = ROBOT_DOWN;
+}
+static void beam_robot_ring(const Actor* a){
+    for(int i = 0; i < RINGS; i++){
+        if(g_rings[i].left > 0) continue;
+        g_rings[i].at = v3_add(a->home, v3_scale14(a->up, FX(40)));
+        g_rings[i].up = a->up;
+        g_rings[i].radius = FX(120);
+        g_rings[i].speed = actor_arg_or(a, 0, 15);
+        g_rings[i].left = (int16_t)actor_arg_or(a, 1, 100);
+        audio_play_effect(SFX_KAMELLA_BEAM_SHOOT, 2);
+        return;
+    }
+}
+static void beam_robot_touch(Actor* a){
+    const Player* p = &g_game.player;
+    bool jump = g_game.keys.held & KEY_A;
+    int contact = mario_sphere_contact(v3_add(a->position, v3_scale14(a->up, FX(70))), a->up, FX(110), true);
+    if(contact == CONTACT_NONE) return;
+    if(contact == CONTACT_TRAMPLE && a->state == ROBOT_SPRING){
+        mario_take_off(11, v3_scale14(p->up, V16(40) + (jump ? V16(4) : 0)), true);
+        g_mario.spin_used = false;
+        mario_set_action(MA_JUMP);
+        mario_restart_anim(ANIM_MARIO_FLICKAIR);
+        audio_play_effect(SFX_BUOY_EM_JGUARDER_TRAMPLE, 2);
+        a->timer = 0;
+    } else if(contact == CONTACT_TOUCH){
+        v3 flat = v3_reject14(v3_sub(mario_centre(), a->position), a->up);
+        fx away = isqrt64(v3_length_squared64(flat)), least = FX(110) + C_BODY_RADIUS;
+        if(away > 0 && away < least) mario_nudge(v3_scale14(v3_direction14(flat, a->front), least - away));
+    } else {
+        if(contact != CONTACT_SPIN) mario_stomp_bounce(jump);
+        if(a->state != ROBOT_SPRING){
+            actor_set_state(a, ROBOT_SPRING, -1);
+            audio_play_effect(SFX_BUOY_EM_JGUARDER_HIT, 2);
+        }
+    }
+}
+static void beam_robot_think(Actor* a){
+    fx height = ROBOT_HIGH;
+    switch(a->state){
+    case ROBOT_DOWN:
+        height = ROBOT_LOW;
+        if(beam_robot_wanted(a, FX(2000))){
+            actor_set_state(a, ROBOT_RISE, -1);
+            audio_play_effect(SFX_BUOY_EM_JGUARDER_APPEAR, 2);
+        }
+        break;
+    case ROBOT_RISE:
+        height = ROBOT_LOW + (ROBOT_HIGH - ROBOT_LOW) * fx_min(a->timer, ROBOT_MOVE) / ROBOT_MOVE;
+        if(a->timer >= ROBOT_MOVE) actor_set_state(a, ROBOT_WATCH, -1);
+        break;
+    case ROBOT_WATCH:
+        actor_turn_toward(a, actor_to_mario(a), DEG(3));
+        if(beam_robot_stays_spring(a)) actor_set_state(a, ROBOT_SPRING, -1);
+        else if(!beam_robot_wanted(a, FX(2200))){
+            actor_set_state(a, ROBOT_SINK, -1);
+            audio_play_effect(SFX_BUOY_EM_JGUARDER_HIDE, 2);
+        } else if(a->timer % ROBOT_EVERY == ROBOT_EVERY / 2) beam_robot_ring(a);
+        break;
+    case ROBOT_SPRING:
+        if(a->timer >= 300 && !beam_robot_stays_spring(a)) actor_set_state(a, ROBOT_WATCH, -1);
+        break;
+    default:
+        height = ROBOT_HIGH - (ROBOT_HIGH - ROBOT_LOW) * fx_min(a->timer, ROBOT_MOVE) / ROBOT_MOVE;
+        if(a->timer >= ROBOT_MOVE) actor_set_state(a, ROBOT_DOWN, -1);
+        break;
+    }
+    a->position = v3_add(a->home, v3_scale14(a->up, height));
+    if(a->state != ROBOT_DOWN) beam_robot_touch(a);
+}
+static bool beam_robot_hidden(const Actor* a){ return a->state == ROBOT_DOWN; }
+
+static void rings_tick(void){
+    const Player* p = &g_game.player;
+    for(int i = 0; i < RINGS; i++){
+        if(g_rings[i].left <= 0) continue;
+        g_rings[i].left--;
+        g_rings[i].radius += g_rings[i].speed;
+        v3 d = v3_sub(p->figure.position, g_rings[i].at);
+        fx above = v3_dot14(d, g_rings[i].up);
+        if(above > FX(25) || above < -FX(180)) continue;
+        fx away = isqrt64(v3_length_squared64(v3_reject14(d, g_rings[i].up)));
+        if(fx_abs(away - g_rings[i].radius) < FX(45)) mario_damage(g_rings[i].at, 1);
+    }
+}
+static void beam_robot_figures(const CameraView* view){
+    for(int i = 0; i < g_game.actor_count; i++){
+        const Actor* a = &g_game.actors[i];
+        if(!a->active || a->type != OBJ_JUMPBEAMER || a->state == ROBOT_DOWN || !view_sphere_visible(view, a->position, FX(250))) continue;
+        fx lift = 0;                                          // as a spring its head bobs above the body
+        if(a->state == ROBOT_SPRING) lift += FX(40) + 25 * fx_sin(a->timer * DEG(15)) / FX_ONE;
+        Figure* f = extra_figure(figure_beam_robot_head, v3_add(a->position, v3_scale14(a->up, lift)), a->up, a->front);
+        if(f) extra_figure_show(f);
+    }
+    for(int i = 0; i < RINGS; i++){
+        if(g_rings[i].left <= 0) continue;
+        Figure* f = extra_figure(figure_beam_ring, g_rings[i].at, g_rings[i].up, V3(0, N14_ONE, 0));
+        if(!f) break;
+        fx s = 64 * g_rings[i].radius / 44;
+        f->scale = V3(s, s, 64 * fx_min(g_rings[i].left, 20) / 20);      // across, along, up
+        extra_figure_show(f);
+    }
+}
+
+// --- electric pieces that travel along a rail. args how many, speed, length. Switch A: they are gone --------------------------
+#define SPARK_PARTS 3                    // each piece is drawn as so many straight ones, to go round corners
+static fx sparks_length(const Actor* a){ return actor_arg_or(a, 2, 500); }
+static v3 sparks_at(const Actor* a, int piece, int part){
+    int rail = actor_rail(a), count = fx_max(actor_arg_or(a, 0, 10), 1);
+    fx whole = rail_length(rail);
+    int64_t at = (int64_t)whole * piece / count + a->value + sparks_length(a) * part / SPARK_PARTS;
+    return rail_position_at(rail, (fx)(at % whole));
+}
+static void sparks_init(Actor* a, const StageObject* o){
+    a->value = 0;
+    a->state = AS_IDLE;
+    if(actor_rail(a) < 0 || rail_length(actor_rail(a)) <= 0) a->active = 0;
+}
+static void sparks_think(Actor* a){
+    if(actor_switch_on(a, SWITCH_A)){
+        a->active = 0;
+        audio_play_effect(SFX_ENEMY_DEFEAT, 2);
+        return;
+    }
+    a->value = (a->value + actor_arg_or(a, 1, 10)) % rail_length(actor_rail(a));
+    v3 mario = mario_centre();
+    fx reach = FX(45) + C_BODY_RADIUS;
+    for(int i = 0; i < fx_max(actor_arg_or(a, 0, 10), 1); i++)
+        for(int k = 0; k <= SPARK_PARTS; k++){
+            v3 at = sparks_at(a, i, k), d = v3_sub(mario, at);
+            if(fx_abs(d.x) > reach || fx_abs(d.y) > reach || fx_abs(d.z) > reach || v3_length_squared64(d) > (uint64_t)reach * reach) continue;
+            mario_damage(at, 1);
+            return;
+        }
+}
+static bool sparks_hidden(const Actor* a){ return true; }
+static void sparks_figures(const CameraView* view){
+    for(int i = 0; i < g_game.actor_count; i++){
+        const Actor* a = &g_game.actors[i];
+        if(!a->active || a->type != OBJ_ELECTRICRAILMOVING) continue;
+        for(int n = 0; n < fx_max(actor_arg_or(a, 0, 10), 1); n++)
+            for(int k = 0; k < SPARK_PARTS; k++){
+                v3 from = sparks_at(a, n, k), to = sparks_at(a, n, k + 1), way = v3_sub(to, from);
+                v3 middle = V3((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
+                fx long_ = isqrt64(v3_length_squared64(way));
+                if(long_ <= 0 || !view_sphere_visible(view, middle, FX(150))) continue;
+                Figure* f = extra_figure(figure_sparks, middle, a->up, v3_direction14(way, a->front));
+                if(!f) return;
+                f->scale = V3(64, 64 * long_ / 600, 64);
+                extra_figure_show(f);
+            }
+    }
+}
+
+// --- a solved puzzle shows the star of the mission, where the level has it ----------------------------------------------------
+static void puzzle_star_come(const Actor* a){
+    int object = actor_object_arg(a, 7) >= 0 ? notes_star() : -1;
+    if(object < 0) return;
+    const StageObject* o = &g_game.stage.objects[object];
+    v3 at = V3(o->position[0], o->position[1], o->position[2]);
+    if(!missions_reveal_star_at(object, at)) return;
+    for(int i = 0; i < g_game.actor_count; i++)
+        if(g_game.actors[i].stage_index == object){
+            star_appear_start(&g_game.actors[i], a->position, true, -1);
+            return;
+        }
+}
+
 // --- all together -----------------------------------------------------------------------------------------------------------
-static void new_objects_figures(const CameraView* view){ notes_figures(view); }
+static void new_objects_figures(const CameraView* view){
+    g_extras_n = 0;
+    notes_figures(view);
+    beam_robot_figures(view);
+    sparks_figures(view);
+}
 
 static void new_objects_solid(void){                          // what Mario can stand on or run into
     v3 mario = g_game.player.figure.position;
+    if(g_game.scene == SCENE_PLAY){
+        rings_tick();
+        switch_objects_tick();
+    }
     dyncol_clear();
     for(int i = 0; i < g_game.actor_count; i++){
         const Actor* a = &g_game.actors[i];

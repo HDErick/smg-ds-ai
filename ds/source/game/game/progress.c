@@ -4,7 +4,7 @@ static const GalaxyRow galaxy_table[GALAXY_ROWS] = {        // the order is that
     ROW("Good Egg", 1, GALAXY, 6, 1, GALAXY_GOODEGG, 1, 1),
     ROW("Honeyhive", 1, GALAXY, 6, 3, GALAXY_HONEYHIVE, 1, 1),
     ROW("Loopdeeloop", 1, GALAXY, 1, 5, -1, 0, 0),
-    ROW("Flipswitch", 1, GALAXY, 1, 7, -1, 0, 0),
+    ROW("Flipswitch", 1, GALAXY, 1, 7, GALAXY_FLIPSWITCH, 0, 0),
     ROW("Bowser Jr.'s Robot Reactor", 1, GRAND, 1, 8, -1, 0, 0),
     ROW("Sweet Sweet", 1, HUNGRY, 1, 0, -1, 0, 0),
     ROW("Space Junk", 2, GALAXY, 6, 9, -1, 2, 1),
