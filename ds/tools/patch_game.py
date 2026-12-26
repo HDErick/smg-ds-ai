@@ -1,6 +1,6 @@
 """Small DS edits in the copied game sources: usage patch_game.py <copy of smg-gba/src>
 Every edit must match exactly once, so a changed upstream file stops the build instead of being patched wrongly."""
-import os, sys
+import os, re, sys
 
 ROOT = sys.argv[1]
 
@@ -595,7 +595,7 @@ edit("actors/objects/valves.c", ("    return &ffv_pose_dictionary[id];\n", """  
 edit("main.c",
      ('#include "assets_gen.h"\n', '#include "assets_gen.h"\n#include "galaxies_gen.h"\n'),
      ('#include "actors/objects/coin_block.h"\n', '#include "actors/objects/coin_block.h"\n#include "actors/objects/new_objects.h"\n'),
-     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "actors/objects/new_objects.c"\n'))
+     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "comets_gen.h"\n#include "actors/objects/new_objects.c"\n'))
 edit("game/game.h",
      ("    uint8_t name_art;", "    uint16_t name_art;"), ("    uint8_t mission_arts[6];", "    uint16_t mission_arts[6];"), ("    uint8_t plate_art;", "    uint16_t plate_art;"),
      ("    GALAXY_COUNT\n", "    GALAXY_OF_GBA,\n    GALAXY_COUNT = GALAXY_OF_GBA + NEW_GALAXY_COUNT\n"))
@@ -670,3 +670,39 @@ static void railmove_think(Actor* a){
      ("    a->position = v3_add(rail_position_at(rail, coord), a->velocity);\n    mappart_place(a);", "    a->position = v3_add(rail_position_at(rail, coord), a->velocity);\n    if(!railmove_solid_waits(a)) mappart_place(a);"))
 edit("actors/objects/flip_panel.c", ("            switch_set(actor_switch_key(a, SWITCH_A), true);\n            a->active = 0;", "            switch_set(actor_switch_key(a, SWITCH_A), true);\n            if(g_game.stage_index >= STAGE_HURRYSCURRY) puzzle_star_come(a);\n            a->active = 0;"))
 edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
+
+# --- the race against Cosmic Mario, in Freezeflame too: levels/races.h has the numbers of both --------------------------------
+def edit_all(path, *subs):
+    """Like edit, for a pattern that comes several times"""
+    p = os.path.join(ROOT, path); s = open(p, encoding="utf-8").read()
+    for old, new in subs:
+        s, n = re.subn(old, new, s)
+        if not n: sys.exit("%s: not found: %r" % (path, old))
+    open(p, "w", encoding="utf-8", newline="\n").write(s)
+
+
+edit("levels/honeyhive/cosmic_race.c",
+     ("    g_cosmic.phase =\n        level_current()->galaxy_stage == STAGE_HONEYHIVE && g_game.scenario == 4 ? RACE_ARMED : RACE_OFF;\n",
+      "    int stage = level_current()->galaxy_stage;\n    g_race = stage == ice_race.stage ? &ice_race : &honey_race;\n"
+      "    g_cosmic.phase = stage == g_race->stage && g_game.scenario == 4 ? RACE_ARMED : RACE_OFF;\n"),
+     ("switch_on(2012)", "switch_on(g_race->trigger)"), ("cosmic_camera_samples[", "g_race->cameras["), ("&cosmic_replay[", "&g_race->replay["),
+     ("figure_clip_pose(g_cosmic.figure.model, r->clip, r->frame * 32)",
+      "figure_clip_pose(r->pad ? (const FigureHeader*)figure_mario : g_cosmic.figure.model, r->clip, r->frame * 32)"))
+edit_all("levels/honeyhive/cosmic_race.c", (r"\bCOSMIC_REPLAY_FRAMES\b", "g_race->frames"),
+         (r"\bcosmic_((?:ghost|mario)_(?:start|demo|lose)_(?:pos|up|front))\b", r"g_race->\1"))
+edit("levels/freezeflame/level.c",
+     ("    timer_switches_tick();\n}", "    timer_switches_tick();\n    ice_blocks_solid();\n}"),
+     ("    .player_request = valve_player_request,\n", """    .player_request = valve_player_request,
+    .reset = cosmic_reset,
+    .before_player = cosmic_tick,
+    .after_actor_cameras = cosmic_camera,
+    .after_player_pose = cosmic_apply_pose,
+    .miss = cosmic_miss,
+    .star_get = cosmic_win,
+    .add_figures = cosmic_add_figure,
+    .draw_hud = cosmic_draw_hud,
+"""))
+edit("levels/beachbowl/level.c",
+     ("static const LevelHooks beachbowl_level = {", "static void beachbowl_before_actors(void){\n    switch_objects_tick();\n    rolling_blocks_tick();\n    thwomps_tick();\n    stones_tick();\n}\n\nstatic const LevelHooks beachbowl_level = {"),
+     (".before_actors = switch_objects_tick", ".before_actors = beachbowl_before_actors"))
+edit("main.c", ('#include "levels/honeyhive/cosmic_race.c"\n', '#include "levels/races.h"\n#include "levels/honeyhive/cosmic_race.c"\n'))

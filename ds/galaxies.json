@@ -16,7 +16,13 @@
     "beam_robot": {"model": "JumpBeamerBody", "triangles": 220},
     "beam_robot_head": {"model": "JumpBeamerHead", "triangles": 200},
     "beam_ring": {"model": "JumpBeamerBeam", "triangles": 120},
-    "sparks": {"model": "ElectricRailMoving", "triangles": 4}
+    "sparks": {"model": "ElectricRailMoving", "triangles": 4},
+    "ice_block": {"model": "IceLavaIslandIceMovableStepA", "triangles": 44},
+    "rolling_block": {"model": "Onimasu", "triangles": 140},
+    "stone_drum": {"model": "OnimasuPlanetRotatePartsA", "triangles": 130},
+    "stone_drum_open": {"model": "OnimasuPlanetRotatePartsB", "triangles": 120},
+    "stone_slider": {"model": "OnimasuPlanetRailMovePartsA"},
+    "stone_wedge": {"model": "OnimasuPlanetObstaclePartsA"}
   },
   "levels": {
     "hurryscurry": {"galaxy": "BreakDownPlanetGalaxy", "music": "subarea", "near": 3000, "far": 600, "sky": "goodegg", "figures": 48},

@@ -18,11 +18,15 @@ static bool g_black_holes_vanish;        // the star that comes makes them harml
 #define RINGS 6
 static struct { v3 at, up; fx radius, speed; int16_t left; } g_rings[RINGS] EWRAM_BSS;
 
+static bool g_rolls_ready;
+static void thwomps_reset(void);
 static void new_objects_reset(void){
     g_notes.owner = -1;
     g_notes.count = 0;
     g_black_holes_vanish = false;
     memset(g_rings, 0, sizeof g_rings);
+    g_rolls_ready = false;
+    thwomps_reset();
 }
 
 static void note_fairy_init(Actor* a, const StageObject* o){
@@ -427,12 +431,346 @@ static void puzzle_star_come(const Actor* a){
         }
 }
 
+// --- Freezeflame's floating blocks of ice -----------------------------------------------------------------------------------
+#define ICE_BLOCKS ((int)(sizeof ice_blocks / sizeof *ice_blocks))
+#define ICE_BLOCKS_DRAWN 16
+#define ICE_BLOCK_KEY 0x10000            // movers: above the numbers of the level's objects
+#define L (-400)
+#define H 400
+#define T 100
+#define B (-150)
+static const int16_t ice_block_solid[12][9] = {              // slippery on top
+    {L, T, L, L, T, H, H, T, H}, {L, T, L, H, T, H, H, T, L}, {L, B, L, H, B, H, L, B, H}, {L, B, L, H, B, L, H, B, H},
+    {L, B, H, H, T, H, L, T, H}, {L, B, H, H, B, H, H, T, H}, {L, B, L, L, T, L, H, T, L}, {L, B, L, H, T, L, H, B, L},
+    {H, B, L, H, T, L, H, T, H}, {H, B, L, H, T, H, H, B, H}, {L, B, L, L, T, H, L, T, L}, {L, B, L, L, B, H, L, T, H},
+};
+#undef L
+#undef H
+#undef T
+#undef B
+static bool ice_block_here(int i){ return ice_blocks[i].missions >> (g_game.scenario - 1) & 1; }
+static void ice_blocks_solid(void){
+    v3 mario = g_game.player.figure.position;
+    for(int i = 0; i < ICE_BLOCKS; i++){
+        const PlacedBlock* b = &ice_blocks[i];
+        if(!ice_block_here(i) || fx_abs(b->pos[0] - mario.x) > FX(2000) || fx_abs(b->pos[1] - mario.y) > FX(2000) ||
+           fx_abs(b->pos[2] - mario.z) > FX(2000)) continue;
+        int s = movers_alloc(ICE_BLOCK_KEY + i, ice_block_solid, 12);
+        if(s < 0 || g_movers[s].placed) continue;
+        MoverFrame f = mover_frame_of(V3(b->pos[0], b->pos[1], b->pos[2]), v3_from_i16(b->up), v3_from_i16(b->front), N14_ONE);
+        movers_place(s, &f);
+        for(int t = 0; t < 2; t++) g_col_dyn[g_col_dyn_sets[s].first + t].attr = COL_ICE;
+        movers_enable(s, true);
+    }
+}
+static void ice_blocks_figures(const CameraView* view){       // the nearest ones in view
+    int nearest[ICE_BLOCKS_DRAWN], n = 0;
+    int32_t far[ICE_BLOCKS_DRAWN];
+    v3 eye = g_game.camera.position;
+    for(int i = 0; i < ICE_BLOCKS; i++){
+        if(!ice_block_here(i)) continue;
+        v3 at = V3(ice_blocks[i].pos[0], ice_blocks[i].pos[1], ice_blocks[i].pos[2]), d = v3_sub(at, eye);
+        int32_t away = fx_abs(d.x) + fx_abs(d.y) + fx_abs(d.z);
+        if(away > FX(12000) || (n == ICE_BLOCKS_DRAWN && far[n - 1] <= away) || !view_sphere_visible(view, at, FX(600))) continue;
+        int k = n < ICE_BLOCKS_DRAWN ? n++ : n - 1;
+        for(; k > 0 && far[k - 1] > away; k--){ far[k] = far[k - 1]; nearest[k] = nearest[k - 1]; }
+        far[k] = away;
+        nearest[k] = i;
+    }
+    for(int k = 0; k < n; k++){
+        const PlacedBlock* b = &ice_blocks[nearest[k]];
+        Figure* f = extra_figure(figure_ice_block, V3(b->pos[0], b->pos[1], b->pos[2]), v3_from_i16(b->up), v3_from_i16(b->front));
+        if(f) extra_figure_show(f);
+    }
+}
+
+// --- Beach Bowl's rolling blocks: they roll over an edge from stop to stop and crush what lies there. Twice as fast in the
+// comet mission --------------------------------------------------------------------------------------------------------------
+#define ROLLS ((int)(sizeof roll_paths / sizeof *roll_paths))
+#define ROLL_HALF 400                    // half an edge
+#define ROLL_KEY 0x11000
+#define ROLL_WAIT 90                     // ticks at a stop, and from stop to stop
+#define ROLL_MOVE 30
+static struct {
+    v3 position, up, front;              // of the figure: it keeps turning, so any side can be on top
+    v3 from_up, from_front, axis;        // when it sets off
+    fx angle;                            // to roll until the next stop
+    uint8_t at;
+    uint8_t moving;
+    int16_t timer;
+} g_rolls[ROLLS] EWRAM_BSS;
+#define K ROLL_HALF
+static const int16_t roll_solid[12][9] = {
+    {-K, K, -K, -K, K, K, K, K, K}, {-K, K, -K, K, K, K, K, K, -K}, {-K, -K, -K, K, -K, K, -K, -K, K}, {-K, -K, -K, K, -K, -K, K, -K, K},
+    {-K, -K, K, K, K, K, -K, K, K}, {-K, -K, K, K, -K, K, K, K, K}, {-K, -K, -K, -K, K, -K, K, K, -K}, {-K, -K, -K, K, K, -K, K, -K, -K},
+    {K, -K, -K, K, K, -K, K, K, K}, {K, -K, -K, K, K, K, K, -K, K}, {-K, -K, -K, -K, K, K, -K, K, -K}, {-K, -K, -K, -K, -K, K, -K, K, K},
+};
+#undef K
+static bool roll_here(int i){ return g_game.stage_index == STAGE_BEACHBOWL && (roll_paths[i].missions >> (g_game.scenario - 1) & 1); }
+static const RollStop* roll_stop(int i, int k){ return &roll_stops[roll_paths[i].first + k % roll_paths[i].count]; }
+static v3 roll_place(const RollStop* s){ return V3(s->pos[0], s->pos[1], s->pos[2]); }
+static v3 roll_way(int i){                                    // along the ground to the next stop
+    v3 up = v3_from_i16(roll_stop(i, g_rolls[i].at)->up);
+    return v3_tangent14(v3_direction14(v3_sub(roll_place(roll_stop(i, g_rolls[i].at + 1)), roll_place(roll_stop(i, g_rolls[i].at))), up), up, up);
+}
+static v3 roll_side_nearest(int i, v3 to){                    // which of its six sides looks that way most
+    v3 side = v3_cross14(g_rolls[i].up, g_rolls[i].front), all[3] = {g_rolls[i].up, g_rolls[i].front, side}, best = all[0];
+    fx most = -1;
+    for(int k = 0; k < 3; k++){
+        fx d = v3_dot14(all[k], to);
+        if(fx_abs(d) > most){ most = fx_abs(d); best = d < 0 ? v3_scale14(all[k], -N14_ONE) : all[k]; }
+    }
+    return best;
+}
+static void roll_turn(int i, v3 from, v3 to, int share){      // turns it by a part of the way from one direction to the other
+    v3 between = v3_direction14(v3_add(v3_scale14(from, N14_ONE - N14_ONE / share), v3_scale14(to, N14_ONE / share)), to);
+    g_rolls[i].up = v3_direction14(v3_rotate_between14(g_rolls[i].up, from, between), g_rolls[i].up);       // turning shortens it a little
+    g_rolls[i].front = v3_tangent14(v3_rotate_between14(g_rolls[i].front, from, between), g_rolls[i].up, g_rolls[i].front);
+}
+static void roll_step(int i){
+    int faster = g_game.scenario == 4 ? 2 : 1, wait = ROLL_WAIT / faster, move = ROLL_MOVE / faster;
+    v3 mario = g_game.player.figure.position;
+    const RollStop *here = roll_stop(i, g_rolls[i].at), *next = roll_stop(i, g_rolls[i].at + 1);
+    v3 up = v3_from_i16(here->up), next_up = v3_from_i16(next->up);
+    g_rolls[i].timer++;
+    if(!g_rolls[i].moving){
+        int left = wait - g_rolls[i].timer;
+        if(left > 0){
+            if(left <= 15) roll_turn(i, roll_side_nearest(i, roll_way(i)), roll_way(i), left);     // squares up before it sets off
+            return;
+        }
+        g_rolls[i].moving = 1;
+        g_rolls[i].timer = 0;
+        g_rolls[i].from_up = g_rolls[i].up;
+        g_rolls[i].from_front = g_rolls[i].front;
+        g_rolls[i].axis = v3_cross14(up, roll_way(i));
+        fx bend = fx_atan2(v3_dot14(v3_cross14(up, next_up), g_rolls[i].axis), v3_dot14(up, next_up));
+        g_rolls[i].angle = DEG(90) + bend;
+        return;
+    }
+    int t = g_rolls[i].timer, part = N14_ONE * t / move;
+    part = mul14(part, (N14_ONE + part) / 2);                 // slow at first, then it falls
+    fx lift = ROLL_HALF * 4 * mul14(part, N14_ONE - part) / N14_ONE * 41 / 100;     // over the edge: half a diagonal high
+    v3 a = roll_place(here), b = roll_place(next), way = v3_sub(b, a), above = v3_direction14(v3_add(up, next_up), up);
+    g_rolls[i].position = v3_add(v3_add(a, v3_scale14(way, part)), v3_scale14(above, lift));
+    fx angle = (fx)((int64_t)g_rolls[i].angle * part >> 14);
+    g_rolls[i].up = v3_direction14(v3_rotate_axis14(g_rolls[i].from_up, g_rolls[i].axis, angle), next_up);
+    g_rolls[i].front = v3_tangent14(v3_rotate_axis14(g_rolls[i].from_front, g_rolls[i].axis, angle), g_rolls[i].up, g_rolls[i].front);
+    v3 d = v3_sub(v3_add(mario, v3_scale14(next_up, FX(60))), g_rolls[i].position);
+    fx below = -v3_dot14(d, next_up);
+    v3 flat = v3_reject14(d, next_up);
+    if(below > 0 && below < FX(620) && v3_length_squared64(flat) < (uint64_t)FX(440) * FX(440)) mario_damage(g_rolls[i].position, 1);
+    if(t < move) return;
+    g_rolls[i].position = b;
+    v3 on_top = roll_side_nearest(i, next_up);
+    roll_turn(i, on_top, next_up, 1);                         // lies flat: no small errors add up
+    g_rolls[i].at = (uint8_t)((g_rolls[i].at + 1) % roll_paths[i].count);
+    g_rolls[i].moving = 0;
+    g_rolls[i].timer = 0;
+    uint64_t away = v3_length_squared64(v3_sub(b, mario));
+    if(away < (uint64_t)FX(3500) * FX(3500)){
+        audio_play_effect(SFX_HIPDROP_LAND, 3);
+        camera_shake(away < (uint64_t)FX(2000) * FX(2000) ? 2 : 1);
+    }
+}
+static void rolling_blocks_tick(void){
+    if(!g_rolls_ready){
+        g_rolls_ready = true;
+        for(int i = 0; i < ROLLS; i++){
+            const RollStop* s = roll_stop(i, 0);
+            g_rolls[i].at = g_rolls[i].moving = 0;
+            g_rolls[i].timer = (int16_t)(i * 17);             // not all at once
+            g_rolls[i].position = roll_place(s);
+            g_rolls[i].up = v3_from_i16(s->up);
+            g_rolls[i].front = roll_way(i);
+        }
+    }
+    v3 mario = g_game.player.figure.position;
+    for(int i = 0; i < ROLLS; i++){
+        v3 d = v3_sub(g_rolls[i].position, mario);
+        if(!roll_here(i) || fx_abs(d.x) > FX(12000) || fx_abs(d.y) > FX(12000) || fx_abs(d.z) > FX(12000)) continue;
+        if(g_game.scene == SCENE_PLAY) roll_step(i);
+        if(fx_abs(d.x) > FX(2500) || fx_abs(d.y) > FX(2500) || fx_abs(d.z) > FX(2500)) continue;
+        int s = movers_alloc(ROLL_KEY + i, roll_solid, 12);
+        if(s < 0) continue;
+        MoverFrame f = mover_frame_of(g_rolls[i].position, g_rolls[i].up, g_rolls[i].front, N14_ONE);
+        movers_place(s, &f);
+        movers_enable(s, true);
+    }
+}
+static void rolling_blocks_figures(const CameraView* view){
+    for(int i = 0; i < ROLLS; i++){
+        if(!g_rolls_ready || !roll_here(i) || !view_sphere_visible(view, g_rolls[i].position, FX(700))) continue;
+        v3 d = v3_sub(g_rolls[i].position, g_game.camera.position);
+        if(fx_abs(d.x) + fx_abs(d.y) + fx_abs(d.z) > FX(15000)) continue;
+        Figure* f = extra_figure(figure_rolling_block, g_rolls[i].position, g_rolls[i].up, g_rolls[i].front);
+        if(f) extra_figure_show(f);
+    }
+}
+
+// --- Beach Bowl's two Thwomps. The comet mission has them 2.5 times as fast -----------------------------------------------------
+#define THWOMPS ((int)(sizeof beach_thwomps / sizeof *beach_thwomps))
+#define THWOMP_KEY 0x12000
+static int32_t g_stones_time;
+#define X 418
+#define Y 951
+#define Z 297
+static const int16_t thwomp_solid[12][9] = {
+    {-X, Y, -Z, -X, Y, Z, X, Y, Z}, {-X, Y, -Z, X, Y, Z, X, Y, -Z}, {-X, 0, -Z, X, 0, Z, -X, 0, Z}, {-X, 0, -Z, X, 0, -Z, X, 0, Z},
+    {-X, 0, Z, X, Y, Z, -X, Y, Z}, {-X, 0, Z, X, 0, Z, X, Y, Z}, {-X, 0, -Z, -X, Y, -Z, X, Y, -Z}, {-X, 0, -Z, X, Y, -Z, X, 0, -Z},
+    {X, 0, -Z, X, Y, -Z, X, Y, Z}, {X, 0, -Z, X, Y, Z, X, 0, Z}, {-X, 0, -Z, -X, Y, Z, -X, Y, -Z}, {-X, 0, -Z, -X, 0, Z, -X, Y, Z},
+};
+#undef X
+#undef Y
+#undef Z
+static struct { fx height; int16_t timer; } g_thwomps[THWOMPS] EWRAM_BSS;
+static bool thwomp_here(int i){ return g_game.stage_index == STAGE_BEACHBOWL && (beach_thwomps[i].missions >> (g_game.scenario - 1) & 1); }
+static v3 thwomp_place(int i){
+    const PlacedBlock* b = &beach_thwomps[i];
+    return v3_add(V3(b->pos[0], b->pos[1], b->pos[2]), v3_scale14(v3_from_i16(b->up), g_thwomps[i].height));
+}
+static void thwomp_step(int i, v3 from_base){                 // waits above, trembles, falls, lies there, rises
+    const PlacedBlock* b = &beach_thwomps[i];
+    int fives = g_game.scenario == 4 ? 5 : 2;                 // speed in halves: 2.5 or 1
+#define AT_SPEED(ticks) ((ticks) * 2 / fives)
+    fx high = FX(b->height);
+    int hold = AT_SPEED(156), sign = hold + AT_SPEED(24), fall = AT_SPEED(b->height / 30), down = sign + fall,
+        lie = down + AT_SPEED(120), rise = AT_SPEED(b->height / 10);
+#undef AT_SPEED
+    int t = ++g_thwomps[i].timer;
+    if(t <= hold) g_thwomps[i].height = high;
+    else if(t <= sign) g_thwomps[i].height = high + ((t & 2) ? FX(8) : -FX(8));
+    else if(t <= down){
+        fx part = N14_ONE * (t - sign) / fall;
+        g_thwomps[i].height = high - mul14(high, mul14(part, part));
+        v3 up = v3_from_i16(b->up), front = v3_from_i16(b->front);
+        fx above = v3_dot14(from_base, up);
+        if(above > -FX(20) && above < g_thwomps[i].height + FX(160) && fx_abs(v3_dot14(from_base, front)) < FX(297) &&
+           fx_abs(v3_dot14(from_base, v3_cross14(up, front))) < FX(419)) mario_damage(thwomp_place(i), 1);
+        if(t == down){
+            uint64_t away = v3_length_squared64(from_base);
+            if(away < (uint64_t)FX(3500) * FX(3500)){
+                audio_play_effect(SFX_HIPDROP_LAND, 3);
+                camera_shake(away < (uint64_t)FX(2000) * FX(2000) ? 2 : 1);
+            }
+        }
+    } else if(t <= lie) g_thwomps[i].height = 0;
+    else if(t < lie + rise) g_thwomps[i].height = mul14(high, N14_ONE * (t - lie) / rise);
+    else g_thwomps[i].timer = 0;
+}
+static void stones_reset(void);
+static void thwomps_reset(void){
+    stones_reset();
+    for(int i = 0; i < THWOMPS; i++){
+        g_thwomps[i].height = FX(beach_thwomps[i].height);
+        g_thwomps[i].timer = 0;
+    }
+}
+static void thwomps_tick(void){
+    v3 mario = g_game.player.figure.position;
+    for(int i = 0; i < THWOMPS; i++){
+        if(!thwomp_here(i)) continue;
+        const PlacedBlock* b = &beach_thwomps[i];
+        v3 d = v3_sub(mario, V3(b->pos[0], b->pos[1], b->pos[2]));
+        if(fx_abs(d.x) > FX(8000) || fx_abs(d.y) > FX(8000) || fx_abs(d.z) > FX(8000)) continue;
+        if(g_game.scene == SCENE_PLAY) thwomp_step(i, d);
+        if(fx_abs(d.x) > FX(2500) || fx_abs(d.y) > FX(2500) || fx_abs(d.z) > FX(2500)) continue;
+        int s = movers_alloc(THWOMP_KEY + i, thwomp_solid, 12);
+        if(s < 0) continue;
+        MoverFrame f = mover_frame_of(thwomp_place(i), v3_from_i16(b->up), v3_from_i16(b->front), N14_ONE);
+        movers_place(s, &f);
+        movers_enable(s, true);
+    }
+}
+static void thwomps_figures(const CameraView* view){
+    for(int i = 0; i < THWOMPS; i++){
+        v3 at = thwomp_place(i), d = v3_sub(at, g_game.camera.position);
+        if(!thwomp_here(i) || fx_abs(d.x) + fx_abs(d.y) + fx_abs(d.z) > FX(12000) || !view_sphere_visible(view, at, FX(1050))) continue;
+        Figure* f = extra_figure(figure_dossun, at, v3_from_i16(beach_thwomps[i].up), v3_from_i16(beach_thwomps[i].front));
+        if(f) extra_figure_show(f);
+    }
+}
+
+// --- Beach Bowl's stones around the cyclone planet: drums that turn, blocks that slide, wedges -----------------------------------
+#define STONES ((int)(sizeof beach_stones / sizeof *beach_stones))
+#define STONE_KEY 0x13000
+enum { STONE_DRUM, STONE_DRUM_OPEN, STONE_SLIDER, STONE_WEDGE };
+static const struct { const int16_t (*solid)[9]; const StonePiece* pieces; int count; const uint8_t* figure; } stone_kinds[] = {
+#define STONE_KIND(k, figure) {stone_solid_##k, stone_pieces_##k, sizeof stone_pieces_##k / sizeof *stone_pieces_##k, figure}
+    STONE_KIND(0, figure_stone_drum), STONE_KIND(1, figure_stone_drum_open), STONE_KIND(2, figure_stone_slider), STONE_KIND(3, figure_stone_wedge),
+#undef STONE_KIND
+};
+static uint16_t g_stone_solid[STONES] EWRAM_BSS;              // which pieces can be touched now
+static bool stone_here(int i){ return beach_stones[i].missions >> (g_game.scenario - 1) & 1; }
+static void stone_now(int i, v3* at, v3* up){
+    const Stone* s = &beach_stones[i];
+    *at = V3(s->pos[0], s->pos[1], s->pos[2]);
+    *up = v3_from_i16(s->up);
+    if(s->kind <= STONE_DRUM_OPEN){
+        int32_t turned = (int32_t)((int64_t)g_stones_time * s->speed % 36000);
+        *up = v3_direction14(v3_rotate_axis14(*up, v3_from_i16(s->front), (fx)((int64_t)FX_TAU * turned / 36000)), *up);
+    } else if(s->kind == STONE_SLIDER){
+        v3 reach = v3_from_i16(s->reach);
+        int go = (int)(isqrt64(v3_length_squared64(reach)) / s->speed), t = (g_stones_time + (s->late ? 2 * go + s->stop : 0)) % (2 * (go + s->stop));
+        int gone = t < go ? t : t < go + s->stop ? go : t < 2 * go + s->stop ? 2 * go + s->stop - t : 0;
+        *at = v3_add(*at, V3(reach.x * gone / go, reach.y * gone / go, reach.z * gone / go));
+    }
+}
+static void stones_tick(void){                                // only what is near Mario is solid: the drums have 340 triangles
+    if(g_game.scene == SCENE_PLAY) g_stones_time++;
+    v3 mario = g_game.player.figure.position;
+    for(int i = 0; i < STONES; i++){
+        const Stone* s = &beach_stones[i];
+        if(!stone_here(i)) continue;
+        bool close = fx_abs(s->pos[0] - mario.x) < FX(3000) && fx_abs(s->pos[1] - mario.y) < FX(3000) && fx_abs(s->pos[2] - mario.z) < FX(3000);
+        if(!close && !g_stone_solid[i]) continue;
+        v3 at, up;
+        stone_now(i, &at, &up);
+        MoverFrame f = mover_frame_of(at, up, v3_from_i16(s->front), N14_ONE);
+        v3 d = v3_sub(mario, at);
+        fx x = v3_dot14(d, f.x), y = v3_dot14(d, f.y), z = v3_dot14(d, f.z);         // Mario as the stone sees him
+        for(int k = 0; k < stone_kinds[s->kind].count; k++){
+            const StonePiece* piece = &stone_kinds[s->kind].pieces[k];
+            bool near = close && piece->count && x > FX(piece->box[0] - 350) && x < FX(piece->box[1] + 350) && y > FX(piece->box[2] - 350) &&
+                        y < FX(piece->box[3] + 350) && z > -FX(1150) && z < FX(750);
+            if(!near && !(g_stone_solid[i] >> k & 1)) continue;
+            int set = movers_alloc(STONE_KEY + i * 16 + k, stone_kinds[s->kind].solid + piece->first, piece->count);
+            if(set < 0) continue;
+            if(near) movers_place(set, &f);
+            movers_enable(set, near);
+            g_stone_solid[i] = (uint16_t)(near ? g_stone_solid[i] | 1 << k : g_stone_solid[i] & ~(1 << k));
+        }
+    }
+}
+static void stones_reset(void){
+    g_stones_time = 0;
+    memset(g_stone_solid, 0, sizeof g_stone_solid);
+}
+static void stones_figures(const CameraView* view){
+    for(int i = 0; i < STONES; i++){
+        const Stone* s = &beach_stones[i];
+        if(!stone_here(i)) continue;
+        v3 at, up;
+        stone_now(i, &at, &up);
+        v3 d = v3_sub(at, g_game.camera.position);
+        if(fx_abs(d.x) + fx_abs(d.y) + fx_abs(d.z) > FX(15000) || !view_sphere_visible(view, at, FX(1150))) continue;
+        Figure* f = extra_figure(stone_kinds[s->kind].figure, at, up, v3_from_i16(s->front));
+        if(f) extra_figure_show(f);
+    }
+}
+
 // --- all together -----------------------------------------------------------------------------------------------------------
 static void new_objects_figures(const CameraView* view){
     g_extras_n = 0;
     notes_figures(view);
     beam_robot_figures(view);
     sparks_figures(view);
+    if(g_game.stage_index == STAGE_FREEZEFLAME) ice_blocks_figures(view);
+    if(g_game.stage_index == STAGE_BEACHBOWL){
+        rolling_blocks_figures(view);
+        thwomps_figures(view);
+        stones_figures(view);
+    }
 }
 
 static void new_objects_solid(void){                          // what Mario can stand on or run into

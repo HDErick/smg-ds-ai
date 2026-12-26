@@ -27,6 +27,7 @@ for s in $LEVELS --figures; do
         (python3 -B tools/galaxy.py .. $G $s $DISC > $G/$s.txt; [ $s = --figures ] || python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s; touch $G/$s.done) &
     fi; done; finish
 newer $G/gen/galaxies.s $LIST tools/tables.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
+newer $G/gen/comets_gen.h tools/comets.py $GBA/galaxy.gba && python3 -B tools/comets.py .. $G $DISC
 mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and their animations
 for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck"; do
     for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish

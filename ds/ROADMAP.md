@@ -8,7 +8,7 @@ Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), draw
 GBA software renderer.
 
 **Where it stands:** 9 of 42 galaxies, 40 of 120 stars, and the Observatory with one working dome. Title,
-save files and unlocking are in; there is no story yet. Steps 6 to 10 are the way from there to the full game.
+save files and unlocking are in; there is no story yet. Steps 6 to 11 are the way from there to the full game.
 
 | Step | |
 |---|---|
@@ -19,6 +19,7 @@ save files and unlocking are in; there is no story yet. Steps 6 to 10 are the wa
 | 7: the way to the ending | **in progress** |
 | 8 and 9: the rest of the 120 stars, after the ending | to do |
 | 10: title, file select and maps that look like the original's | to do, once every galaxy and star is in |
+| 11: the pre-rendered cinematics | to do, low priority |
 
 Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see
 step 4), where not everything has been checked.
@@ -188,6 +189,12 @@ small galaxies whose objects are nearly all there come in along the way.
 - [x] Flipswitch: panels, electric pieces that travel round the edge, the beam robot (rings to jump over; after a hit, and once the puzzle
       is solved, a spring that throws Mario up), its star. The robot does not have its original animations yet
 - [x] Spiked moving platforms are drawn (Flipswitch, Good Egg); they were solid but invisible
+- [x] Freezeflame 4 (comet): the race against Cosmic Mario, with the run recorded on the disc, countdown, winning and losing
+      (`tools/comets.py`, `levels/races.h`; Honeyhive 4 uses the same code). The 60 floating blocks of ice the race leads over
+      were missing from the level; ten of them are there in missions 1 to 3 too. The countdown and "You lose" lost their green strip
+- [x] Beach Bowl 3 and 4: the Cyclone Stone had nearly nothing on it. Added: the five rolling stone blocks (`Onimasu`) and the two
+      Thwomps that crush Mario, three drums that turn, four blocks that slide, four wedges (the wedges in every mission). In the comet
+      mission everything but the wedges is faster, by the original's numbers: Thwomps 2.5 times, the rest twice
 
 - [ ] Prologue: Star Festival at Peach's castle (`PeachCastleGardenGalaxy`), then Gateway (`HeavensDoorGalaxy`): rabbits,
       learning to spin, first Grand Star
@@ -221,6 +228,15 @@ Wanted by the project's owner, after every galaxy and star is in. Until then the
       and so on) to choose from; copy and delete there
 - [ ] Rooms and galaxy maps for the domes after the Terrace, and the map of the whole universe
 - [ ] Pause menu, star list and messages in the original's style
+
+## 11. Pre-rendered cinematics (low priority)
+
+The disc holds nine films (`MovieData/*.thp`): two for the prologue, one before the last fight, the endings and epilogues, three of them
+with a second version for Luigi. Until they are in, the game goes straight on where one would play.
+
+- [ ] Converter: from the user's own disc at build time to a small format for the DS (256x192, fewer pictures a second), with sound
+- [ ] Player: reads from the card while it draws, can be skipped. To measure first: how fast flashcards read, and how large the `.nds` gets
+      (the films are 2.4 GB on the disc). Leaving them out must stay possible
 
 ## Events
 
@@ -351,8 +367,8 @@ are in, the missing objects were found by looking for each object of the disc at
 
 **Missions of the galaxies that are in**
 
-- [ ] Freezeflame 4 (comet): the race against Cosmic Mario. The mission can be chosen, but the race exists only for Honeyhive 4
-- [ ] Beach Bowl 4 (comet): the faster enemies. The mission can be chosen, but nothing is faster
+- [ ] Both races against Cosmic Mario and Beach Bowl's Cyclone Stone (3 and 4) were checked with Mario put in place by the test build, not
+      played from start to finish
 - [ ] Speed run comets: the time limit is set only for Good Egg 4; each new galaxy with one needs its time in `missions.c`
 - [ ] Not solved by the test bot, so never played to the end here: catching rabbits, the penguin race, opening cages, the ghost races
 - [ ] The bot does not always land the last hit on Kamella
@@ -380,7 +396,7 @@ are in, the missing objects were found by looking for each object of the disc at
 - [ ] Most a converted level can have: 29,000 triangles to stand on, 32,000 points close by, 1,535 points far away. Very large galaxies may have to be split
 - [ ] Camera types replaced by a fixed direction: list in step 6
 - [ ] Simple models: bushes, flowers and a few figures; Burrows' other three faces, Dino Piranha's tail and petals
-- [ ] Below 60 fps at times: tower of Buoy Base, two rooms of Freezeflame 3, the crates by Deep Dark's ghost ship. In crowded views the farthest scenery drops out
+- [ ] Below 60 fps at times: the turning drums of Beach Bowl 3 and 4 (single frames up to 23 ms), tower of Buoy Base, two rooms of Freezeflame 3, the crates by Deep Dark's ghost ship. In crowded views the farthest scenery drops out
 - [ ] Deep Dark's marble planet: half of the glass shell is missing (as in the GBA version)
 
 **Around the levels**

@@ -58,6 +58,14 @@ class TextBank:
         return head.ljust(len(head) + 3 & ~3, b"\0") + b"".join(self.tiles)
 
 
+def without_boxes(text):
+    """The GBA build's pictures of the race (3, 2, 1, GO!, lost) end with a box of plain colour. Their last pieces hold only that"""
+    for name, pieces, kept in (("RACE3", 6, 4), ("RACE2", 6, 4), ("RACE1", 6, 4), ("RACEGO", 6, 4), ("RACELOSE", 12, 6)):
+        text, n = re.subn(r"(\[HUD_ART_%s\] = \{ \d+, )%d," % (name, pieces), r"\g<1>%d," % kept, text)
+        if n != 1: sys.exit("HUD_ART_%s has changed" % name)
+    return text
+
+
 def bank_colours(palette, bank): return unit_cols([tuple((c >> k & 31) * 255 / 31 for k in (0, 5, 10)) for c in palette[bank * 16 + 1:bank * 16 + 16]])
 
 
@@ -181,7 +189,7 @@ def main():
     for k in range(2, len(sizes)): bases[k] = bases[k - 1] + sizes[k - 1]
     if bases[-1] + sizes[-1] > 512: sys.exit("the names in the star list take too many tiles")
     for k, v in (("base", bases), ("size", sizes)): text = re.sub(r"(ss_slot_%s\[SS_SLOT_COUNT\] = \{ ).*?( \})" % k, lambda m: m.group(1) + ", ".join(map(str, v)) + m.group(2), text)
-    write("ui/scenario_select_gen.h", text); write("ui/hud_tiles_gen.h", hud.text())
+    write("ui/scenario_select_gen.h", text); write("ui/hud_tiles_gen.h", without_boxes(hud.text()))
     write("ui/debug_points_gen.h", before(before(debug, "debug_stage_names", "".join(rows["debug"])), "debug_mission_names", "".join(rows["titles"])))
     intro = before(before(intro, "intro_cameras[] = {", "".join(rows["intros"])), "intro_samples[] = {", "".join(rows["samples"]))
     write("game/scenario_intro_gen.h", intro.replace("#define INTRO_CAMERA_COUNT %d" % intro_n, "#define INTRO_CAMERA_COUNT %d" % (intro_n + len(rows["intros"]))))
