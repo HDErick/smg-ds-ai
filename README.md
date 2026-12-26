@@ -9,7 +9,8 @@ The game code is the one from smg-gba. This fork replaces its software renderer 
 - more detailed Mario (also as Bee, Fire, Ice and Cosmic Mario), Rosalina, bosses, pipes, objects and enemies, and a longer draw distance
 - the original's painted light and shadows on the levels, and rounder ground
 - the glowing energy ball of the Comet Observatory
-- the stylus as star pointer, and the pause menu on the lower screen
+- a title screen, six save files, and galaxies, domes and comets that open up as in the original
+- the stylus as star pointer, and the menus on the lower screen
 - music and up to four sound effects at once on the DS sound hardware
 
 **This project contains only code. It contains no assets.** Every model, texture, sound and line of text is made on your computer

@@ -7,15 +7,17 @@ The order of events and the unlock rules follow the decompiled game, [Petari](ht
 Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware instead of the
 GBA software renderer.
 
-**Where it stands:** 7 of 42 galaxies, 38 of 120 stars, and the Observatory with one working dome. Everything is open
-from the start; there is no story, no file select and no unlocking yet. Steps 5 to 9 are the way from there to the full game.
+**Where it stands:** 7 of 42 galaxies, 38 of 120 stars, and the Observatory with one working dome. Title,
+save files and unlocking are in; there is no story yet. Steps 6 to 10 are the way from there to the full game.
 
 | Step | |
 |---|---|
 | 0 to 3: groundwork, Mario, levels, HUD, menus, sound | done |
 | 4: bosses, looks and speed of the galaxies that are in | done, except for checks on a real DS and by a person |
-| 5: title, save files, progression | **in progress** |
-| 6 to 9: converter for the other galaxies, story, the rest of the 120 stars, after the ending | to do |
+| 5: title, save files, progression | main part done, not yet tried on a real DS |
+| 6: a converter for any galaxy, with automatic polygon reduction | **in progress** |
+| 7 to 9: story, the rest of the 120 stars, after the ending | to do |
+| 10: title, file select and maps that look like the original's | to do, once every galaxy and star is in |
 
 Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see
 step 4), where not everything has been checked.
@@ -128,33 +130,40 @@ Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the ar
       does not have that rule. Changed to one store per word, and with that it works on the DS
 - [x] Public fork, without any game assets: [smg-ds-ai](https://github.com/HDErick/smg-ds-ai)
 
-## 5. The frame of the game: menus, save files, progression (in progress)
+## 5. The frame of the game: menus, save files, progression (main part done)
 
 Comes before new galaxies, so that each one added later drops into its place.
 
-- [ ] Title screen, then **file select** with several save files, each with stars, star bits and lives; copy and delete.
-      The save format gets a version number, and today's `smg-ds.sav` is carried over as the first file
-- [ ] One table of all 42 galaxies: dome, stars, comet missions, hidden stars, needed star count (`PowerStarNumTable` and
-      the galaxies' scenario data, both read from the disc by the build; `GameEventFlagTable` and
-      `GameSequenceProgress` in Petari for the rules)
-- [ ] Event flags: Grand Stars, first visits, tutorials seen, star bits given to Hungry Lumas
-- [ ] Missions unlock one after the other; hidden stars and comets stay hidden until found
-- [ ] Prankster comets come and go by Petari's timetable (from 13 stars; purple comets after their own trigger)
-- [ ] All six domes, opened by Grand Stars, each with its own galaxies on the map; the Observatory lights up with them
-      (the energy ball: second argument of `gx_core` in `scene.c`)
-- [ ] Hungry Lumas: 400 to 1600 star bits for the seven galaxies they turn into
-- [ ] Pause menu and star list as in the original; the test menu, the level key and "everything open" become a build option
-- [ ] Galaxies not in the port yet are shown as such. Their stars must not block the way: the needed counts are lowered
-      by the stars that cannot be had yet, and go back to the original as galaxies come in
+- [x] Title screen with the original's logo (`tools/title.py`), then **file select** on the lower screen: six files with stars,
+      star bits and lives; copy and delete. The save format has a version number (`source/ds/save.c`), today's `smg-ds.sav` is
+      carried over as file 1, and a file from a later version is left alone
+- [x] One table of all 42 galaxies: dome, stars, comet missions, needed star count (`source/game/game/progress.c`; written
+      by hand from the disc's star table and Petari's `GameEventFlagTable` and `GalaxyCometScheduler`)
+- [x] Galaxies not in the port yet are shown as such. Their stars do not block the way: the needed counts are lowered
+      by the stars that cannot be had yet, and go back to the original as galaxies come in.
+      `tools/progress_check.c` plays the rules 20,000 times at random and fails if a game gets stuck
+- [x] Missions unlock one after the other; hidden stars and comets stay hidden until found
+- [x] Prankster comets by Petari's timetable (now from 5 stars instead of 13; purple comets after the last Grand Star). The
+      original only moves them on for 20 star bits at the Comet Luma. Here every star brought back does it too, and the 20
+      star bits are paid in the pause menu, until the Luma is in
+- [x] All six domes open with their Grand Star (or the stars that stand for it); the energy ball grows with them
+- For now the domes after the Terrace show a list on the lower screen; their rooms and maps are in step 10
+- [ ] The Observatory's lights come on dome by dome
+- [x] Pause menu and star list; the test menu, the level key and "everything open" are a build option (`-DTEST_MENU`)
+- [ ] Event flags: Grand Stars and opened galaxies are kept; first visits, tutorials and star bits given to Lumas are not yet
+- [ ] Hungry Lumas: 400 to 1600 star bits for the seven galaxies they turn into (none of those is in the port yet)
+- [ ] Try all of it on a real DS
 
-## 6. A converter for any galaxy
+## 6. A converter for any galaxy (in progress)
 
 The levels in the port came with hand-made recipes for their geometry (`asset_construction/stages/*.pak`). The other 35 galaxies have none.
 What is already general: placement, gravity, cameras, rails and areas are read from the disc for any galaxy
 (`GalaxyLines` in `tools/asset_construction/stages_galaxy.py`).
 
 - [ ] The glass shell of Deep Dark's marble planet: half of its pieces are missing and the rest is white, as in the GBA version
-- [ ] Planet models (J3D) straight to DS display lists, simplified to the limits measured below, textures to 16 colours
+- [ ] Planet models (J3D) straight from the disc to DS display lists, textures to 16 colours
+- [ ] **Automatic polygon reduction**, in place of the hand-made recipes: every model of a level is simplified by a tool that keeps
+      outlines, texture seams and painted light, with a budget per level so that no view goes over the limits measured below
 - [ ] Collision from the original collision files
 - [ ] Checked by converting a galaxy that exists already and comparing the two
 - [ ] More than 32 MB: new levels, models and music as files of their own instead of in the 32 MB cartridge window
@@ -191,6 +200,16 @@ The galaxies without which the story cannot be finished, in the order they are p
 
 - [ ] Purple coins on the Observatory, Luigi's missions and letters, the library with Rosalina's story, 120 stars, playing as Luigi,
       Grand Finale (star 121)
+
+## 10. Menus that look like the original's
+
+Wanted by the project's owner, after every galaxy and star is in. Until then the plain menus of step 5 do the job.
+
+- [ ] Title: the logo on the dark starry sky, instead of over the Observatory
+- [ ] File select: the six files as small planetoids in space, each with the head of its character (Mario, Luigi, Yoshi, Toad, Peach
+      and so on) to choose from; copy and delete there
+- [ ] Rooms and galaxy maps for the domes after the Terrace, and the map of the whole universe
+- [ ] Pause menu, star list and messages in the original's style
 
 ## The whole game in numbers
 
@@ -270,12 +289,13 @@ by Deep Dark's ghost ship) still reach the limit for a frame now and then, and c
 
 ## Known problems
 
-- SELECT jumps to the next level: a test key kept from the GBA version, as is the "Galaxy Test Menu" (goes in step 5).
 - Without SD card access nothing is saved; the lower screen says so.
 
 ## Test options
 
-`DEFS="..." OUT=name bash build.sh`: `-DSTATS` (numbers on the lower screen), `-DFIRST_STAGE=n -DFIRST_MISSION=n`,
+`DEFS="..." OUT=name bash build.sh`: `-DSTATS` (numbers on the lower screen),
+`-DTEST_MENU` (everything open, the GBA version's test menu, SELECT = next level, nothing announced), `-DFROM_TITLE` (`AUTOTEST` starts at the title),
+`-DFIRST_STAGE=n -DFIRST_MISSION=n`,
 `-DAUTOTEST={frame,keys},...`, `-DTEST_OPEN=statement`, `-DLOOK_AT=type,which,distance,height,seconds[,lift]`, `-DCORE_LOOK=n` (energy ball, 0 to 6),
 `-DLOOK_MARIO=distance,height,sideways`, `-DAUTOTOUCH={frame,x,y},...` (x < 0: lifted), `-DTEST_TICK=statement`,
 `-DHOP=frames`, `-DSTATS -DSLOW` (the slowest frames), `-DOLD_MODELS`, `-DGALLERY=firstpage` (old and new objects side by side), `-DTITLE_SPEED=n`, `-DSWEEP=first,count`, `-DSTATS -DSOUND_TEST=1463` (1232 for effects).

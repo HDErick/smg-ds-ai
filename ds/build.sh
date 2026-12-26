@@ -22,6 +22,7 @@ mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and thei
 for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck"; do
     for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
 done
+[ nitrofs/title.s -nt tools/title.py ] && [ nitrofs/title.s -nt $POSES ] || python3 -B tools/title.py .. nitrofs
 [ nitrofs/objects.s -nt tools/objects.py ] && [ nitrofs/objects.s -nt $POSES ] || python3 -B tools/objects.py .. nitrofs $GBA/galaxy.gba build/symbols.txt
 ARCH="-march=armv5te -mtune=arm946e-s -mthumb"; FLAGS="$ARCH -O2 -std=gnu11 -ffunction-sections -fdata-sections -fno-common $DEFS"
 if [ ! -f build/assets.o ] || [ tools/split_assets.py -nt build/assets.o ] || [ $GBA/assets/assets.s -nt build/assets.o ]; then
@@ -39,12 +40,12 @@ for d in actors game graphics player ui world; do INC="$INC -I$GBA/constructed/s
  python3 -B tools/keep_base.py $O/game.s $O/game_kept.s $O/game.o ${B}gcc $ARCH -marm) &
 for f in rom render screen sound save system; do ${B}gcc $FLAGS -Wall -I../src -D__NDS__ -DARM9 -I$D/libnds/include -I$D/calico/include -c source/ds/$f.c -o $O/$f.o & done
 finish
-${B}gcc $ARCH -c nitrofs/objects.s -o $O/objects.o -Wa,-Initrofs
+for f in objects title; do ${B}gcc $ARCH -c nitrofs/$f.s -o $O/$f.o -Wa,-Initrofs; done
 for f in abort fifo; do ${B}gcc $ARCH -c source/ds/$f.s -o $O/$f.o; done; ${B}gcc $ARCH -c ../src/math/fastmath.s -o $O/fastmath.o
 # tables of 4 KB and more go to the cartridge window, except those read for every object every frame
 ${B}objdump -h $O/game.o | awk '$2 ~ /^\.rodata\./ && $2 !~ /\.(actor_kinds|str1.*)$/ && length($3) == 8 && $3 >= "00001000" {print "*(" $2 ")"}' > $O/window_tables.ld
 ${B}gcc $ARCH -specs=$D/calico/share/ds9.specs -T source/ds/smg.ld -L$O -L$D/calico/lib -L$D/libnds/lib -Wl,--gc-sections -Wl,--wrap=memcpy,--wrap=blkDevReadSectors,--wrap=blkDevWriteSectors -Wl,-Map,$O/map.txt \
-    $O/{game,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects}.o build/assets.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
+    $O/{game,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects,title}.o build/assets.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
 [ $(${B}size -A $O/game.elf | awk '$1==".main"{print $2}') -lt 1300000 ] || { echo "tables ended up in RAM"; exit 1; }
 mkdir -p $O/fs/stages $O/fs/models; ${B}objcopy -O binary -j .window $O/game.elf $O/fs/rom.bin; cp nitrofs/stages/*.bin $O/fs/stages/; cp nitrofs/models/*.bin $O/fs/models/
 $D/tools/bin/ndstool -c $OUT.nds -9 $O/game.elf -7 $D/calico/bin/ds7_maine.elf -b icon.bmp "SMG DS;work in progress;" -d $O/fs | tail -1

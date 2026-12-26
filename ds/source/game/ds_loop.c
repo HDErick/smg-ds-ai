@@ -39,11 +39,11 @@ static void panel_lines(int x, int y, const char* text, const uint8_t colors[4])
     }
 }
 
+#include "game/progress.c"
+#include "ui/lower_menus.c"
+
 static const char* panel_controls(void){
     if(g_game.scene == SCENE_MISSION_SELECT) return "D-pad or stylus  Choose a star\nA or second tap  Start mission\nB  Back";
-    if(g_game.scene == SCENE_GALAXY_SELECT || g_game.scene == SCENE_GALAXY_MAP)
-        return "D-pad or stylus  Choose a galaxy\nA or second tap  Go there\nB  Back";
-    if(g_game.scene == SCENE_TITLE) return "A or START  Continue";
     return "Stylus  Star pointer: collects star bits,\n    hold it on a Pull Star to fly there\nStylus + L  Shoot star bits\n"
            "D-pad  Move      A  Jump, talk      B  Spin\nR  Crouch           L + D-pad  Camera\nSTART  Menu";
 }
@@ -51,16 +51,23 @@ static const char* panel_controls(void){
 // Galaxy, mission and controls; redrawn only when one of them changes.
 static void panel_update(const char* report){
     static int shown_stage = -2, shown_mission, shown_scene, shown_stars;
-    if(ds_screen_taken()){ shown_stage = -2; g_panel_changed = true; }
+    static uint32_t shown_notice;
+    static bool other;                  // the lower screen shows something else: draw a menu again from the start
+    if(ds_screen_taken()){ shown_stage = -2; g_panel_changed = other = true; }
     if(game_scene(g_game.scene)->full_res){
         shown_stage = -2;
-        static DebugMenuImageKey key;
-        static bool open;
-        DebugMenuImageKey now = g_debug_menu_image.key;
         if(g_panel_changed) screen_panel(g_soft_frame);
         g_panel_changed = false;
+        other = true;
         return;
     }
+    if(lower_scene_draw(other)){
+        other = false;
+        shown_stage = -2;
+        return;
+    }
+    other = true;
+    uint32_t news = g_game.tick < g_notice_until ? g_notice_serial : 0;
     int mission = game_current_scenario();
 #ifdef STATS
 #ifdef SOUND_TEST
@@ -69,12 +76,13 @@ static void panel_update(const char* report){
     if(!report) return;
 #else
     if(shown_stage == g_game.stage_index && shown_mission == mission && shown_scene == g_game.scene &&
-       shown_stars == g_game.stars_total) return;
+       shown_stars == g_game.stars_total && shown_notice == news) return;
 #endif
     shown_stage = g_game.stage_index;
     shown_mission = mission;
     shown_scene = g_game.scene;
     shown_stars = g_game.stars_total;
+    shown_notice = news;
 
     debug_menu_invalidate();      // it shares the picture
     static uint8_t white[4], blue[4];
@@ -85,7 +93,6 @@ static void panel_update(const char* report){
         }
     panel_background();
     const char* name = debug_stage_names[shown_stage];
-    if(g_game.scene == SCENE_TITLE) name = "Super Mario Galaxy";
     debug_text((uint16_t*)g_soft_frame, 12, 7, name ? name : "", white, 236);
     const char* title = mission > 0 && mission <= 6 ? debug_mission_names[shown_stage][mission - 1] : NULL;
     if(title) debug_text((uint16_t*)g_soft_frame, 12, 21, title, blue, 236);
@@ -121,20 +128,10 @@ static void panel_update(const char* report){
 #endif
 #else
     panel_lines(12, 52, panel_controls(), blue);
-    if(shown_scene == SCENE_TITLE){
-        char kept[48];
-        const char* parts[2] = {"Stars  ", "     Lives  "};
-        int values[2] = {g_game.stars_total, g_game.lives}, n = 0;
-        for(int i = 0; i < 2; i++){
-            for(const char* c = parts[i]; *c; c++) kept[n++] = *c;
-            if(values[i] >= 100) kept[n++] = (char)('0' + values[i] / 100 % 10);
-            if(values[i] >= 10) kept[n++] = (char)('0' + values[i] / 10 % 10);
-            kept[n++] = (char)('0' + values[i] % 10);
-        }
-        kept[n] = 0;
-        panel_lines(12, 70, kept, white);
-    }
-    if(!save_ready()) panel_lines(12, 142, "No SD card access: progress is not saved", white);
+    menu_colours();
+    if(news) panel_lines(12, 128, g_notice, c_gold);
+    else if(!save_ready()) panel_lines(12, 142, save_newer() ? "Not saved: the save file is from a later version"
+                                                             : "No SD card access: progress is not saved", white);
 #endif
     screen_panel(g_soft_frame);
 }
@@ -189,29 +186,6 @@ static void look_at_mario(void){
 }
 #endif
 
-static void progress_load(void){
-    DsSave s;
-    save_assume(&(DsSave){.lives = g_game.lives});    // nothing to write until something changes
-    if(!save_load(&s)) return;
-    for(int i = 0; i < 8; i++) g_game.stars_collected[i] = s.stars[i];
-    g_game.stars_total = s.stars_total;
-    g_game.lives = s.lives;
-    g_game.star_bits = s.star_bits;
-    g_game.coins = s.coins;
-    hud_reset_counters(&g_game);
-}
-
-// Written when a star is new and at every level change
-static void progress_store(void){
-    static int stars = -1;
-    if(stars == g_game.stars_total && !g_frame_had_load) return;
-    stars = g_game.stars_total;
-    DsSave s = {.stars_total = g_game.stars_total, .lives = g_game.lives, .star_bits = g_game.star_bits,
-                .coins = g_game.coins};
-    for(int i = 0; i < 8; i++) s.stars[i] = g_game.stars_collected[i];
-    save_store(&s);
-}
-
 int main(void){
     ds_init();
     ds_step("opening the game file");
@@ -225,15 +199,16 @@ int main(void){
     ds_step("first level");
     game_init();
     ds_step("progress");
-    progress_load();
+    progress_open(save_last());         // the title already shows its Observatory
     if(FIRST_STAGE != STAGE_OBSERVATORY) game_load_stage(FIRST_STAGE, 0, FIRST_MISSION);
 
 #ifdef BOSS_BOT
     boss_bot_open();
 #elif defined TEST_OPEN
     TEST_OPEN;
-#elif !defined AUTOTEST
+#elif !defined AUTOTEST || defined FROM_TITLE
     g_game.scene = SCENE_TITLE;
+    g_save_index = -1;
 #endif
 
     fx dt = FXC(1.0f / 60.0f);
@@ -251,6 +226,7 @@ int main(void){
 #endif
 #endif
         game_update_frame(dt, keys);
+        progress_tick();
 #if defined SAMPLE && !defined SAMPLE_DRAW
         ds_sample(false);
 #endif
@@ -333,7 +309,7 @@ int main(void){
         remainder = elapsed & 63;
         dt = fx_min(elapsed >> 6, FXC(1.0f / 8.0f));
         ds_step("saving");
-        progress_store();
+        progress_store_when_due();
         if(g_frame_had_load) rom_cache_grow(200 << 10);
         if(g_frame_had_load){
             dt = 5;

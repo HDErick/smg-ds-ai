@@ -95,12 +95,21 @@ void snd_update(void);                                                // once pe
 const char* snd_test(void);
 
 // --- saved progress (save.c) ------------------------------------------------------------------------------------------
-typedef struct { uint32_t stars[8]; int32_t stars_total, lives, star_bits, coins; } DsSave;
-bool save_init(void);                  // false: no SD card this program can write to
+#define SAVE_FILES 6
+typedef struct {                       // new members go at the end: files saved by older versions have zeros there
+    uint8_t used, options;             // options: 1 = music off, 2 = sound effects off, 12 = camera distance
+    uint8_t comets[6];                 // place in the timetable of each dome * 2, + 1 while the comet is there
+    uint8_t stars[48];                 // by place in galaxy_table; bit 0 = star 1
+    uint8_t told[8], events[8];        // bits: galaxies whose opening was announced; see progress.h
+    int32_t lives, star_bits, coins;
+} DsSave;
+bool save_init(void);                  // reads the card. False: no SD card this program can write to
 bool save_ready(void);
-bool save_load(DsSave* out);
-void save_assume(const DsSave* data);  // this is what the card holds, or how a game starts
-void save_store(const DsSave* data);   // writes only when something changed
+bool save_newer(void);                 // written by a later version of the game: stays as it is
+const DsSave* save_file(int file);
+int save_last(void);                   // the one played last
+void save_play(int file);
+void save_store(int file, const DsSave* data);   // writes only when something changed
 
 // --- system (system.c) ------------------------------------------------------------------------------------------------
 extern uint16_t g_fake_io[0x200];      // GBA registers the game writes to; the DS side reads what it needs from here

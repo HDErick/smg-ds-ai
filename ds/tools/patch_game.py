@@ -212,14 +212,8 @@ open(p, "w", encoding="utf-8", newline="\n").write(s.replace("pointer_active()",
 edit("game/galaxy_map.c",
      ("static void galaxy_map_point_move(const KeyState* keys){\n", '''static bool galaxy_map_tap(void){
     if(!g_stylus.down) return false;
-    int best = -1, nearest = 40 * 40;
-    for(int i = 0; i < AD_MINI_COUNT; i++){
-        int x, y;
-        int32_t z;
-        if(!galaxy_map_project(galaxy_map_galaxy_position(i), &x, &y, &z)) continue;
-        int dx = x - (g_stylus.x >> 4), dy = y - (g_stylus.y >> 4), d = dx * dx + dy * dy;
-        if(d < nearest){ nearest = d; best = i; }
-    }
+    int best = lower_dome_tap(1);         // the lower screen lists the same galaxies in the same order
+    if(best >= AD_MINI_COUNT) best = -1;
     bool tap = g_stylus.pressed;
     g_stylus.pressed = false;
     if(best < 0) return false;
@@ -258,6 +252,53 @@ static void scenario_select_tick(const KeyState* keys){
 '''),
      ("        if(ss_point_moves(keys)) audio_play_effect(SFX_MENU_MOVE, 1);\n", "        if(ss_point_moves(keys)) audio_play_effect(SFX_MENU_MOVE, 1);\n        bool tapped = scenario_select_tap();\n"),
      ("} else if(keys->pressed & (KEY_A | KEY_START) && ss->pointed >= 0){", "} else if((tapped || (keys->pressed & (KEY_A | KEY_START))) && ss->pointed >= 0){"))
+
+# --- progress, save files and the menus of the lower screen: game/progress.c, ui/lower_menus.c, game/galaxy_select.c -----
+# -DTEST_MENU keeps everything open, with the GBA version's test menu and its SELECT key.
+p = os.path.join(ROOT, "game/game.h"); s = open(p, encoding="utf-8").read()
+open(p, "w", encoding="utf-8", newline="\n").write(s + '\n#include "game/progress.h"\n')
+edit("game/game.c",
+     ("""    game->scene_timer++;
+    if(keys->pressed & (KEY_START | KEY_A)){
+        game->scene = SCENE_PLAY;
+        audio_play_effect(SFX_MENU_SELECT, 4);
+    }
+""", "    game->scene_timer++;\n    lower_title_tick(keys);\n"),
+     ("{.tick = title_tick, .camera = title_camera};", "{.tick = title_tick, .camera = title_camera, .draw_hud = lower_title_draw_hud, .release = lower_title_release};"),
+     ("static const GameScene pause_scene = {\n    .tick = debug_menu_tick,\n    .draw = debug_menu_draw,\n    .release = debug_menu_invalidate,\n", """static const GameScene pause_scene = {
+#ifdef TEST_MENU
+    .tick = debug_menu_tick,
+    .draw = debug_menu_draw,
+#else
+    .tick = lower_pause_tick,
+    .draw = lower_pause_draw,
+#endif
+    .release = debug_menu_invalidate,
+"""),
+     ("        debug_menu_open();\n", "        debug_menu_open();\n        lower_pause_open();\n"),
+     ("        if(keys.held & KEY_L){\n            game->view_distance", "#ifndef TEST_MENU\n        if(keys.held & KEY_R)\n#endif\n        if(keys.held & KEY_L){\n            game->view_distance"),
+     ("        game->stars_total++;\n    }\n", "        game->stars_total++;\n    }\n    progress_star_taken();\n"))
+edit("actors/objects/dome.c",
+     ("    if(a->state == 0 && p->action", """    if(a->state == 0 && !progress_dome_open(a->args[1]) && actor_touches_mario(a, 0)){
+        progress_dome_locked(a->args[1]);
+        return;
+    }
+    if(a->state == 0 && p->action"""),
+     ("galaxy_select_open();", "galaxy_select_open(a->args[1]);"))
+edit("game/scenario_select.c",
+     ("    dev = true;\n", "#ifdef TEST_MENU\n    dev = true;\n#endif\n"),
+     ("if(!fresh && !dev){", "if(!dev){"),
+     ("(!ss_mission_collected(galaxy, m) || dev_mode == 2)){", "m == progress_comet(galaxy)){"),
+     ("        if((keys->held & (KEY_L | KEY_R)) == (KEY_L | KEY_R) && (keys->pressed & (KEY_L | KEY_R))){", """#ifdef TEST_MENU
+        if((keys->held & (KEY_L | KEY_R)) == (KEY_L | KEY_R) && (keys->pressed & (KEY_L | KEY_R)))
+#else
+        if(false)
+#endif
+        {"""))
+edit("game/galaxy_map.c",                # closed galaxies look unknown
+     ("static bool galaxy_map_selectable(int i){ return ad_minis[i].galaxy >= 0; }", "static bool galaxy_map_selectable(int i){ return progress_galaxy_open(ad_minis[i].galaxy); }"),
+     ("    const AdMini* mg = &ad_minis[g];\n", "    AdMini shown = ad_minis[g];\n    if(!galaxy_map_selectable(g)) shown.galaxy = -1;\n    const AdMini* mg = &shown;\n"),
+     ("galaxy_map_draw_figure(fb, ad_minis[i].figure, pos[i]", "galaxy_map_draw_figure(fb, ad_minis[i].galaxy >= 0 && !galaxy_map_selectable(i) ? figure_minihatenagalaxy : ad_minis[i].figure, pos[i]"))
 
 # --- objects are drawn as far as the game loads them -------------------------------------------------------------------
 edit("game/state.c",

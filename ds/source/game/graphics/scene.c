@@ -120,7 +120,7 @@ static void scene_draw_stage(bool far){
 }
 
 #ifndef CORE_LOOK
-#define CORE_LOOK 6                  // until there is progress to follow, as big as at the end of the game
+#define CORE_LOOK fx_min(progress_grand_stars(), 6)
 #endif
 __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* game){
     CameraView view;
