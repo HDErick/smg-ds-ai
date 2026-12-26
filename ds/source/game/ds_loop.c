@@ -16,6 +16,10 @@ static uint16_t autotest_keys(uint32_t frame){
 #define FIRST_MISSION 1
 #endif
 
+#ifdef BOSS_BOT
+#include "boss_bot.c"
+#endif
+
 // The menu's plain blue: its picture also has a black band for the list, which stays in the pause menu
 static void panel_background(void){
     for(int y = 0; y < 160; y++) dma3_copy32(g_soft_frame + y * 240, debug_menu_background, 240 / 4);
@@ -86,7 +90,27 @@ static void panel_update(const char* report){
     const char* title = mission > 0 && mission <= 6 ? debug_mission_names[shown_stage][mission - 1] : NULL;
     if(title) debug_text((uint16_t*)g_soft_frame, 12, 21, title, blue, 236);
 #ifdef STATS
+#ifdef BOSS_BOT
+    char first[160];                 // three lines of the report, then what the bot saw
+    int n = 0;
+    for(int lines = 0; report[n] && n < 159 && (lines += report[n] == '\n') < 3; n++) first[n] = report[n];
+    first[n] = 0;
+#ifdef SAMPLE
+    first[42] = 0;
+#endif
+    panel_lines(4, 34, first, white);
+#ifdef SAMPLE
+    static int turn;
+    static const char* samples = "";
+    const char* ds_sample_report(void);
+    if(++turn % 16 == 0) samples = ds_sample_report();      // a new list every 8 seconds
+    panel_lines(4, 46, samples, white);
+#else
+    panel_lines(4, 70, g_bot.log, white);
+#endif
+#else
     panel_lines(4, 44, report, white);
+#endif
 #ifdef SOUND_TEST
     panel_lines(4, 100, heard, white);
 #endif
@@ -196,7 +220,9 @@ int main(void){
     progress_load();
     if(FIRST_STAGE != STAGE_OBSERVATORY) game_load_stage(FIRST_STAGE, 0, FIRST_MISSION);
 
-#ifdef TEST_OPEN
+#ifdef BOSS_BOT
+    boss_bot_open();
+#elif defined TEST_OPEN
     TEST_OPEN;
 #elif !defined AUTOTEST
     g_game.scene = SCENE_TITLE;
@@ -210,7 +236,16 @@ int main(void){
         ds_step("game logic");
         uint32_t t0 = ds_ticks();
         KeyState keys = *(KeyState*)&g_keys;
+#ifdef SAMPLE
+        void ds_sample(bool on);
+#ifndef SAMPLE_DRAW                       // the profiler looks at the drawing instead of the game logic
+        ds_sample(true);
+#endif
+#endif
         game_update_frame(dt, keys);
+#if defined SAMPLE && !defined SAMPLE_DRAW
+        ds_sample(false);
+#endif
 #ifdef TEST_TICK
         TEST_TICK;                        // test aid: a statement run every frame
 #endif
@@ -244,7 +279,13 @@ int main(void){
         uint32_t t1 = ds_ticks();
         ds_step("drawing");
         g_display_full_res = game_scene(g_game.scene)->full_res;
+#ifdef SAMPLE_DRAW
+        ds_sample(true);
+#endif
         game_draw_frame(g_soft_frame);
+#ifdef SAMPLE_DRAW
+        ds_sample(false);
+#endif
         uint32_t t2 = ds_ticks();
         ds_step("lower screen");
         ds_started();
@@ -264,6 +305,10 @@ int main(void){
         uint16_t now = input_read_keys();
 #ifdef AUTOTEST
         now = autotest_keys(frame);
+#endif
+#ifdef BOSS_BOT
+        g_bot_ticks = g_frame_had_load ? 0 : t2 - t0;
+        now = boss_bot(0);
 #endif
         int touch_x = 0, touch_y = 0;
         bool touched = ds_touch(&touch_x, &touch_y);

@@ -303,3 +303,242 @@ edit("actors/objects/marble_planet.c",
      ("    const Stage* st = &g_game.stage;\n    unsigned slot = TEXCACHE_SLOTS - 1;", "    gx_stage_hide_glass(&centre.x, 1700);\n    return;\n    const Stage* st = &g_game.stage;\n    unsigned slot = TEXCACHE_SLOTS - 1;"))
 edit("levels/buoybase/buoybase.c",      # the depth buffer cuts the floater at the water line
      ("if(!g_oceanbowl_split || !buoy_figure_both_sides(figure)) return false;", "return false;"))
+
+# --- time: objects are read from the card window, so nothing may walk over all of them in every frame ---------------------
+edit("actors/objects/switch_objects.c",
+     ("""static void group_switch_objects_tick(void){
+    const Stage* stage = &g_game.stage;
+    for(uint32_t i = 0; i < stage->header->object_count; i++){
+        const StageObject* o = &stage->objects[i];
+""", """static struct {
+    const StageObject* objects;
+    int count;
+    uint16_t index[64];
+} g_group_switches;
+static void group_switch_objects_tick(void){
+    const Stage* stage = &g_game.stage;
+    if(g_group_switches.objects != stage->objects){
+        g_group_switches.objects = stage->objects;
+        g_group_switches.count = 0;
+        for(uint32_t i = 0; i < stage->header->object_count; i++){
+            if(stage->objects[i].type != OBJ_GROUPSWITCHWATCHER) continue;
+            if(g_group_switches.count == 64) ds_die("Too many switch groups in this stage");
+            g_group_switches.index[g_group_switches.count++] = (uint16_t)i;
+        }
+    }
+    for(int k = 0; k < g_group_switches.count; k++){
+        uint32_t i = g_group_switches.index[k];
+        const StageObject* o = &stage->objects[i];
+"""))
+edit("actors/platforms/volcano_parts.c",
+     ("""    for(unsigned i = 0; i < FFM2_DEMO_COUNT; i++)
+        if(switch_on(ffm2_demos[i].trigger))
+            for(unsigned j""", """    static uint32_t generation, running;
+    _Static_assert(FFM2_DEMO_COUNT <= 32, "one bit per demo");
+    if(generation != switch_generation()){
+        generation = switch_generation();
+        running = 0;
+        for(unsigned i = 0; i < FFM2_DEMO_COUNT; i++)
+            if(switch_on(ffm2_demos[i].trigger)) running |= 1u << i;
+    }
+    if(!running) return false;
+    for(unsigned i = 0; i < FFM2_DEMO_COUNT; i++)
+        if(running >> i & 1)
+            for(unsigned j"""))
+edit("actors/bosses/iceking.c",         # the floor is near: a short ray first, the long one only when that finds nothing
+     ("static void iceking_gravity(Actor* a){", """static bool iceking_floor_ray(v3 from, v3 up, RayHit* h){
+    return collision_ray(from, v3_sub(from, v3_scale14(up, 350)), h, 0) ||
+           collision_ray(from, v3_sub(from, v3_scale14(up, 1500)), h, 0);
+}
+static void iceking_gravity(Actor* a){"""),
+     ("if(collision_ray(a->position, v3_sub(a->position, v3_scale14(g_iceking.gravity_up, 1500)), &h, 0))",
+      "if(iceking_floor_ray(a->position, g_iceking.gravity_up, &h))"))
+edit("actors/bosses/icechild.c",
+     ("""    RayHit h;
+    if(!collision_ray(a->position, v3_sub(a->position, v3_scale14(a->up, 1500)), &h, 0)) return -1;
+    return v3_dot14(v3_sub(a->position, h.point), a->up);
+""", """    static struct { const Actor* a; uint32_t tick; v3 at; int height; } last;     // asked twice at the same place while it dashes
+    if(last.a == a && last.tick == g_game.tick && last.at.x == a->position.x && last.at.y == a->position.y &&
+       last.at.z == a->position.z)
+        return last.height;
+    RayHit h;
+    last.a = a;
+    last.tick = g_game.tick;
+    last.at = a->position;
+    last.height = iceking_floor_ray(a->position, a->up, &h) ? v3_dot14(v3_sub(a->position, h.point), a->up) : -1;
+    return last.height;
+"""))
+edit("world/camera_galaxy.c",       # up to 40 long rays in one frame whenever Mario was hidden: now three a frame
+     ("""    v3 eye = cam->position, up = cam->up;
+    int best = 100;
+    bool search =
+""", """    static struct { uint32_t tick; int probe, point; uint8_t hidden[5]; } look;
+    bool all = g_arena_cam_dir < 0 || g_game.tick - look.tick > 30;       // at the start
+    if(all) look.probe = look.point = 0;
+    int rays = all ? 5 * count : 3;
+    look.tick = g_game.tick;
+    while(rays > 0){
+        int k = look.probe;
+        if(!look.point) look.hidden[k] = 0;
+        v3 candidate_up = v3_tangent14(k ? gravity_up : cam->up, dirs[k], cam->up);
+        v3 candidate = v3_add(watch, v3_scale14(dirs[k], gcam_pull_fit(dirs[k], candidate_up, watch, points, count)));
+        for(; look.point < count && rays; look.point++, rays--)
+            if(gcam_arena_occluded(points[look.point], candidate)) look.hidden[k] += look.point < 2 ? 4 : look.point < 4 ? 2 : 1;
+        if(look.point < count) break;
+        look.point = 0;
+        look.probe = (k + 1) % 5;
+        if(look.probe) continue;
+        int first = 0;
+        for(int i = 1; i < 5; i++) if(look.hidden[i] < look.hidden[first]) first = i;
+        g_arena_cam_dir = (int8_t)first;
+    }
+    if(g_arena_cam_dir < 0) g_arena_cam_dir = 0;
+    v3 up = v3_tangent14(g_arena_cam_dir ? gravity_up : cam->up, dirs[g_arena_cam_dir], cam->up);
+    v3 eye = v3_add(watch, v3_scale14(dirs[g_arena_cam_dir],
+                                      gcam_pull_fit(dirs[g_arena_cam_dir], up, watch, points, count)));
+#if 0
+    int best = 100;
+    bool search =
+"""),
+     ("    if(search) g_arena_cam_tick = g_game.tick;\n", "#endif\n"),
+     ("static EWRAM_BSS uint32_t g_arena_cam_tick;\n", ""))
+edit("levels/buoybase/buoybase.c",      # every torpedo searched all actors twice a tick: one list a tick for all of them
+     ("static bool chasing_killer_hit_target(Actor* p){\n    if(!buoy_stage()) return false;\n", """static int buoy_targets(const uint8_t** list){
+    static uint8_t found[MAX_ACTORS];
+    static uint32_t tick;
+    static int count = -1;
+    if(count < 0 || tick != g_game.tick){
+        tick = g_game.tick;
+        count = 0;
+        for(int i = 0; i < g_game.actor_count; i++){
+            int type = g_game.actors[i].type;
+            if(type == OBJ_BUOYMETBO || type == OBJ_BUOYFIXATION || type == OBJ_BUOYCAGE) found[count++] = (uint8_t)i;
+        }
+    }
+    *list = found;
+    return count;
+}
+static bool chasing_killer_hit_target(Actor* p){
+    if(!buoy_stage()) return false;
+    const uint8_t* near_list;
+    int near_count = buoy_targets(&near_list);
+"""),
+     ("""    for(int i = 0; i < g_game.actor_count; i++){
+        Actor* target = &g_game.actors[i];
+        if(!target->active || target->type != OBJ_BUOYMETBO) continue;
+        fx r = 100 + 70;""", """    for(int i = 0; i < near_count; i++){
+        Actor* target = &g_game.actors[near_list[i]];
+        if(!target->active || target->type != OBJ_BUOYMETBO) continue;
+        fx r = 100 + 70;"""),
+     ("""    for(int i = 0; i < g_game.actor_count; i++){
+        Actor* a = &g_game.actors[i];
+        if(!a->active || a->state != BUOY_WAIT || (a->type != OBJ_BUOYFIXATION && a->type != OBJ_BUOYCAGE))
+            continue;
+        fx r = a->radius + FX(70);""", """    for(int i = 0; i < near_count; i++){
+        Actor* a = &g_game.actors[near_list[i]];
+        if(!a->active || a->state != BUOY_WAIT || (a->type != OBJ_BUOYFIXATION && a->type != OBJ_BUOYCAGE))
+            continue;
+        fx r = a->radius + FX(70);"""))
+edit("actors/enemies/metbo.c",          # one that stands still looks for the ground every fourth tick
+     ("static void metbo_move(Actor* a, int accel, int gravity, int damp, int turn, v3 target){\n", """static void metbo_move(Actor* a, int accel, int gravity, int damp, int turn, v3 target){
+    if(a->state == METBO_WAIT && stands_still(a)) return;
+    v3 before = a->position;
+"""),
+     ("""    a->velocity = v3_sub(a->velocity, v3_scale14(normal, gravity));
+    metbo_bind(a);
+""", """    a->velocity = v3_sub(a->velocity, v3_scale14(normal, gravity));
+    metbo_bind(a);
+    stands_still_note(a, before);
+"""))
+edit("actors/enemies/jumpguarder.c",
+     ("static void begoman_baby_move(Actor* b, int accel, int gravity, int damp, int turn, bool rebound){\n    if(turn > 0){\n", """static uint8_t g_stands_still[MAX_ACTORS];
+static bool stands_still(const Actor* a){
+    int i = actor_index(a);
+    return (a->flags & ACTOR_ON_GROUND) && g_stands_still[i] && ((g_game.tick + i) & 3);
+}
+static void stands_still_note(const Actor* a, v3 before){
+    v3 d = v3_sub(a->position, before);
+    g_stands_still[actor_index(a)] = fx_abs(d.x) < 2 && fx_abs(d.y) < 2 && fx_abs(d.z) < 2;
+}
+static void begoman_baby_move(Actor* b, int accel, int gravity, int damp, int turn, bool rebound){
+    if(turn > 0){
+"""),
+     ("        actor_turn_toward(b, aim, DEG(turn));\n    }\n    b->velocity = v3_scale14(\n", """        actor_turn_toward(b, aim, DEG(turn));
+    }
+    if(b->state == BEGOMAN_BABY_WAIT && stands_still(b)) return;
+    v3 before = b->position;
+    b->velocity = v3_scale14(
+"""),
+     ("    begoman_baby_bind(b, rebound);\n}\n", "    begoman_baby_bind(b, rebound);\n    stands_still_note(b, before);\n}\n"))
+edit("world/parts.c",                   # every visible piece of ground searched the list of hidden ranges: now one bit each
+     ("static int parts_filter_leaves(const StageHeader* h, uint16_t* leaves, int n){\n", """typedef struct { const void* of; uint32_t what, bits[8192 / 32]; } LeafMask;
+static LeafMask g_leaf_masks[3];          // hidden parts of the near and the far ground, and the occluder
+static bool leaf_mask_old(LeafMask* m, const void* of, uint32_t what){
+    if(m->of == of && m->what == what) return false;
+    m->of = of;
+    m->what = what;
+    memset(m->bits, 0, sizeof m->bits);
+    return true;
+}
+static void leaf_mask_hide(LeafMask* m, uint32_t first, uint32_t count){
+    for(uint32_t l = first; l < first + count && l < 8192; l++) m->bits[l >> 5] |= 1u << (l & 31);
+}
+static int leaf_mask_filter(const LeafMask* m, uint16_t* leaves, int n){
+    int out = 0;
+    for(int k = 0; k < n; k++){
+        uint32_t leaf = leaves[k];
+        if(!(m->bits[leaf >> 5] >> (leaf & 31) & 1)) leaves[out++] = (uint16_t)leaf;
+    }
+    return out;
+}
+static int parts_filter_leaves(const StageHeader* h, uint16_t* leaves, int n){
+"""),
+     ("""    int out = 0;
+    for(int k = 0; k < n; k++){
+        uint32_t leaf = leaves[k];
+        bool keep = true;
+        for(uint32_t i = 0; i < h->part_count && i < 32; i++){
+            if(!(g_parts_hidden >> i & 1)) continue;
+            if(leaf - parts[i].leaf_first < parts[i].leaf_count){
+                keep = false;
+                break;
+            }
+        }
+        if(keep) leaves[out++] = (uint16_t)leaf;
+    }
+    return out;
+""", """    LeafMask* m = &g_leaf_masks[h != g_game.stage.header];
+    if(leaf_mask_old(m, h, g_parts_hidden))
+        for(uint32_t i = 0; i < h->part_count && i < 32; i++)
+            if(g_parts_hidden >> i & 1) leaf_mask_hide(m, parts[i].leaf_first, parts[i].leaf_count);
+    return leaf_mask_filter(m, leaves, n);
+"""),
+     ("""    int out = 0;
+    for(int q = 0; q < n; q++){
+        uint32_t leaf = leaves[q];
+        bool keep = true;
+        for(int r = 0; r < o->range_count; r++)
+            if((ranges[r].cls & hide) && leaf - ranges[r].first < ranges[r].count){
+                keep = false;
+                break;
+            }
+        if(keep) leaves[out++] = (uint16_t)leaf;
+    }
+    return out;
+""", """    LeafMask* m = &g_leaf_masks[2];
+    if(leaf_mask_old(m, o, hide))
+        for(int r = 0; r < o->range_count; r++)
+            if(ranges[r].cls & hide) leaf_mask_hide(m, ranges[r].first, ranges[r].count);
+    return leaf_mask_filter(m, leaves, n);
+"""))
+# Freezeflame: these looked up the level data of every actor several times a frame, for the few that are of one type
+edit("cutscenes/valve_doors.c",
+     ("        if(a->active && valve_demo_object(", "        if(a->type == OBJ_DEMOGROUP && a->active && valve_demo_object("),
+     ("            const StageObject* o = actor_stage_object(a);\n            if(!a->active || !valve_demo_object(o)",
+      "            if(a->type != OBJ_DEMOGROUP) continue;\n            const StageObject* o = actor_stage_object(a);\n            if(!a->active || !valve_demo_object(o)"))
+edit("cutscenes/volcano_switch.c",
+     ("        if(a->active && volcano_demo_object(", "        if(a->type == OBJ_DEMOGROUP && a->active && volcano_demo_object("),
+     ("            const FFM2DemoSpec* d = volcano_demo_spec(a);\n            if(a->active", "            if(a->type != OBJ_DEMOGROUP) continue;\n            const FFM2DemoSpec* d = volcano_demo_spec(a);\n            if(a->active"))
+edit("actors/objects/valves.c", ("    return level_has(LEVEL_VALVE_DEMOS) && o && o->type == OBJ_DEMOGROUP &&", "    return o && o->type == OBJ_DEMOGROUP && level_has(LEVEL_VALVE_DEMOS) &&"))
+edit("actors/platforms/volcano_parts.c", ("    if(!level_has(LEVEL_VOLCANO_DEMOS) || !o || o->type != OBJ_DEMOGROUP) return false;", "    if(!o || o->type != OBJ_DEMOGROUP || !level_has(LEVEL_VOLCANO_DEMOS)) return false;"),
+     ("    if(!level_has(LEVEL_VOLCANO_DEMOS) || o->type != OBJ_LAUNCHSTAR || o->id != 34) return true;", "    if(o->type != OBJ_LAUNCHSTAR || o->id != 34 || !level_has(LEVEL_VOLCANO_DEMOS)) return true;"))

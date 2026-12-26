@@ -154,6 +154,75 @@ void ds_card_started(void) {
 }
 #endif
 
+#ifdef SAMPLE
+// Test aid: {microseconds}: where the processor is during game logic, every fourth line of the screen, counted only for frames whose
+// logic takes longer than that. The report lists the busiest pieces of 128 bytes; look them up in game.elf with nm.
+static u8 g_sample_stack[2048] ALIGN(8);
+static Thread g_sampler;
+static volatile bool g_sampling;
+static u32 g_sample_pc[1024], g_sample_frames;
+static volatile int g_sample_n;
+#ifdef SAMPLE_CALLS         // counts everything that is being called at that moment, not only the innermost function
+#define SAMPLE_LINES 16
+static void sample_calls(void) {
+    static u16 seen[0x8000]; static u16 turn; turn++;
+    const u32* sp = (const u32*)g_main->ctx.r[13];
+    for (int i = 0; i < 1500 && ((u32)&sp[i] & 0x3FFF) != 0 && g_sample_n < 1024; i++) {
+        u32 v = sp[i];
+        if (v - 0x02000000 >= 0xA0000) continue;
+        if (v & 1 ? (((const u16*)(v - 1))[-1] & 0xE800) != 0xE800 || (((const u16*)(v - 1))[-2] & 0xF800) != 0xF000
+                  : (v & 3) || (((const u32*)v)[-1] >> 24 != 0xEB && ((const u32*)v)[-1] >> 25 != 0x7D)) continue;
+        u32 b = (v - 0x02000000) >> 7;
+        if (seen[b] == turn) continue;
+        seen[b] = turn; g_sample_pc[g_sample_n++] = v;
+    }
+}
+#else
+#define SAMPLE_LINES 4
+static void sample_calls(void) { if (g_sample_n < 1024) g_sample_pc[g_sample_n++] = g_main->ctx.r[15]; }
+#endif
+static u16 g_sample_count[0x8000 + 0x200];
+static int sampler(void* unused) {
+    REG_DISPSTAT |= DISP_HBLANK_IRQ;
+    irqEnable(IRQ_HBLANK);
+    for (;;) {
+        threadIrqWait(true, IRQ_HBLANK);          // not all of them: that would slow the game down too much
+        if (REG_VCOUNT % SAMPLE_LINES == 0 && g_sampling) sample_calls();
+    }
+}
+void ds_sample(bool on) {
+    static u32 start;
+    if (on) {
+        if (!g_sampler.ctx.r[13]) {
+            threadPrepare(&g_sampler, sampler, NULL, g_sample_stack + sizeof g_sample_stack, 0x08);
+            threadAttachLocalStorage(&g_sampler, NULL);
+            threadStart(&g_sampler);
+        }
+        g_sample_n = 0; start = ds_ticks(); g_sampling = true; return;
+    }
+    g_sampling = false;
+    if (timerTicks2usec(ds_ticks() - start) < SAMPLE) return;
+    g_sample_frames++;
+    for (int i = 0; i < g_sample_n; i++) {
+        u32 pc = g_sample_pc[i];
+        g_sample_count[pc >= 0x02000000 && pc < 0x02400000 ? (pc - 0x02000000) >> 7 : 0x8000 | (pc >> 7 & 0x1FF)]++;
+    }
+}
+const char* ds_sample_report(void) {
+    static char text[1000];
+    static u16 shown[36];
+    char* t = text + siprintf(text, "%lu slow frames\n", g_sample_frames);
+    for (int k = 0; k < 36; k++) {
+        int top = 0;
+        for (int i = 1; i < 0x8200; i++) if (g_sample_count[i] > g_sample_count[top]) top = i;
+        shown[k] = g_sample_count[top];
+        t += siprintf(t, "%s%05x %u%s", top & 0x8000 ? "i" : "", (top & 0x7FFF) << 7, shown[k], k % 4 == 3 ? "\n" : " ");
+        g_sample_count[top] = 0;
+    }
+    return text;
+}
+#endif
+
 // Every 32 frames: a new report, otherwise NULL.
 const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_t pos[3], int action) {
     static u32 frames, sum_logic, sum_draw, sum_total, worst, faults, misses, polys, verts;

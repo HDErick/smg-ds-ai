@@ -83,11 +83,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
 
     STAT_LESS(6);
     const int16_t (*pose)[3] = model_resolve_pose(figure->pose, 4);
-    if(rom_is(pose)){
-        static int16_t raw[FIGURE_MAX_POINTS][3];
-        rom_read(raw, pose, model.point_count * 6u);
-        pose = (const int16_t (*)[3])raw;
-    }
+    bool still = figure->pose == (const void*)((const uint8_t*)figure->model + model.points);
     STAT(6);
     int32_t m[9];
     figure_matrix16(figure, m);
@@ -114,7 +110,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     }
     if(fine){
         STAT_LESS(7);
-        bool done = gx_object(figure->model, model_textures(figure->model), model.texture_count, pose, figure->pose == (const void*)((const uint8_t*)figure->model + model.points), m, &figure->transform.o.x);
+        bool done = gx_object(figure->model, model_textures(figure->model), model.texture_count, pose, still, m, &figure->transform.o.x);
         STAT(7);
         if(done) return;
     }
@@ -122,7 +118,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     DsMesh mesh = {.triangles = g_figure_draw_triangles, .textures = g_figure_draw_textures,
                    .triangle_count = lod ? model.lod_triangle_count : model.triangle_count,
                    .texture_count = lod ? model.lod_texture_count : model.texture_count,
-                   .point_count = model.point_count, .alpha = g_additive_rows ? 10 : 0, .cutout = figure_black_is_hole(figure->model)};
+                   .point_count = model.point_count, .alpha = g_additive_rows ? 10 : 0, .cutout = figure_black_is_hole(figure->model), .still = still && rom_is(pose)};
     if(g_figure_order){
         int count = mesh.triangle_count;
         mesh.only = g_figure_order(figure, 0, lod, &count);

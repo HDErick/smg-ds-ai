@@ -14,7 +14,8 @@ FIFO_XY, FIFO_XZ, FIFO_YZ, FIFO_DIFF = 0x25, 0x26, 0x27, 0x28
 
 
 class Lists:
-    """Packs GX commands four to a word, the format glCallList wants."""
+    """Packs GX commands four to a word. The top bits of the four bytes, unused by the hardware, tell fifo_words how many
+    parameters follow: nothing set for the usual four, else bit 31 and the number less one in bits 7, 15 and 23."""
     def __init__(self):
         self.words = array.array("I"); self.cmds = []; self.args = []
 
@@ -25,7 +26,9 @@ class Lists:
     def flush(self):
         if not self.cmds: return
         c = self.cmds + [0] * (4 - len(self.cmds))
-        self.words.append(c[0] | c[1] << 8 | c[2] << 16 | c[3] << 24)
+        n = len(self.args) - 1; mark = 0 if n == 3 else 1 << 31 | (n & 1) << 7 | (n & 2) << 14 | (n & 4) << 21
+        if not 0 <= n < 8: sys.exit("%d parameters in one word of commands" % (n + 1))
+        self.words.append(c[0] | c[1] << 8 | c[2] << 16 | c[3] << 24 | mark)
         self.words.extend(self.args); self.cmds = []; self.args = []
 
 

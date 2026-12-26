@@ -345,7 +345,8 @@ static const ActorKind actor_kinds[OBJ_TYPE_COUNT] = {
                          .flags = KIND_OWN_THINK, .think = trick_rabbit_think, .talk = &trick_rabbit_npc,
                          .reaction_anim = ANIM_TRICKRABBIT_REACTION},
 
-    [OBJ_DODORYU] = {figure_dodoryu, 64, FX(250), FX(150), 0, .flags = KIND_OWN_THINK,
+    [OBJ_DODORYU] = {figure_dodoryu, 64, FX(250), FX(150), 0,
+                     .flags = KIND_CAMERA_VECTOR | KIND_OWN_THINK,
                      .think = dig_planet_think},
     [OBJ_DODORYULEADHILL] = {figure_dodoryuleadhill, 64, 0, 0, 0, .flags = KIND_OWN_THINK,
                              .think = dig_planet_think},

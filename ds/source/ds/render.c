@@ -59,6 +59,7 @@ static vec cross(vec a, vec b) {
 // fifo.s
 void fifo_words(const u32* from, u32 count);
 const u32* fifo_strips(const u32* corners, const void* points, u32 strips);
+const u32* fifo_plain_strips(const u32* corners, const void* points, u32 strips);
 void fifo_triangles(const void* corners, u32 triangles, const void* points);
 void sum_points(const u32* links, u32 count, const void* points, void* out);
 #define POINTS_MOST 480
@@ -66,6 +67,14 @@ static DTCM_BSS u32 g_points[POINTS_MOST][2];     // of the figure being drawn: 
 
 static void points_widen(const s16 (*from)[3], int n, u32 (*to)[2]) {
     for (; n--; from++, to++) { (*to)[0] = (u16)(*from)[0] | (u32)(u16)(*from)[1] << 16; (*to)[1] = (u16)(*from)[2]; }
+}
+
+// A pose in main memory: one that lies in the cartridge is copied
+static const s16 (*pose_near(const s16 (*pose)[3], int n))[3] {
+    static s16 copy[POINTS_MOST][3];
+    if (!rom_is(pose)) return pose;
+    rom_read(copy, pose, n * 6);
+    return (const s16 (*)[3])copy;
 }
 
 // --- character textures: 8 bits per texel with the game's own palette, cached in bank D ---------------------------------
@@ -111,16 +120,17 @@ static void texture_fill(u8* to, u32 key) {
 #define SLOT_FORMAT(slot, holes) ((TEX_AT + (slot) * 1024) >> 3 | 3 << 16 | 2 << 20 | 2 << 23 | 4 << 26 | (u32)(holes) << 29)
 static int texture_slot(u32 address) {
     int oldest = 0;
-    static int hint;
-    if (g_tex_of[hint] == address) { g_tex_used[hint] = g_frame; return hint; }
+    static u8 where[256];                      // the slot each address was last found in
+    u8* hint = &where[address * 0x9E3779B1u >> 24];
+    if (g_tex_of[*hint] == address) { g_tex_used[*hint] = g_frame; return *hint; }
     for (int i = 0; i < TEX_SLOTS; i++) {
-        if (g_tex_of[i] == address) { hint = i; g_tex_used[i] = g_frame; return i; }
+        if (g_tex_of[i] == address) { *hint = i; g_tex_used[i] = g_frame; return i; }
         if (g_tex_used[i] < g_tex_used[oldest]) oldest = i;
     }
     if (g_staged_n == STAGED || g_tex_used[oldest] + 2 > g_frame) return -1;   // next frame, then
     texture_fill(g_staged[g_staged_n], address);
     g_staged_slot[g_staged_n++] = oldest;
-    g_tex_of[oldest] = address; g_tex_used[oldest] = g_frame; hint = oldest;
+    g_tex_of[oldest] = address; g_tex_used[oldest] = g_frame; *hint = oldest;
     return oldest;
 }
 
@@ -150,7 +160,9 @@ typedef struct { u32 uv, point; } Corner;             // point * 8
 typedef struct { u32 texture; u16 alpha, count; } Group;
 typedef struct Mesh {
     const void* key; struct Mesh* next; u32 used; u16 group_n, variant;
-    Group* groups;
+    const Group* groups;
+    const u32 (*points)[2];       // of figures that never change their shape, else NULL
+    bool strips;                  // groups of triangle strips as fifo_plain_strips takes them, else of single triangles
     Corner corners[];
 } Mesh;
 static Mesh* g_meshes;
@@ -168,8 +180,59 @@ void* gx_alloc(uint32_t bytes) {
     }
 }
 
-static const Mesh* mesh_get(const DsMesh* in) {
-    u32 variant = (in->only != NULL) | in->cutout << 1;
+// Turns triangles into strips, as make_strips in tools/convert.py does. Returns their number, 0 if they do not fit.
+#define STRIP_TRIANGLES 512
+#define STRIP_MOST 24             // corners, so that one always fits into the command queue
+static u32 strips_make(const Corner* c, u32 n, u32** out, const u32* end) {
+    static u16 first[256], next[STRIP_TRIANGLES * 3];       // the triangles' edges by hash, + 1
+    static u8 used[STRIP_TRIANGLES], trying[STRIP_TRIANGLES];
+    #define SAME(a, b) ((a)->point == (b)->point && (a)->uv == (b)->uv)
+    #define EDGE_HASH(a, b) (((a)->point * 5 + ((b)->point >> 3) * 31) & 255)
+    if (n > STRIP_TRIANGLES) return 0;
+    memset(first, 0, sizeof first); memset(used, 0, n); memset(trying, 0, n);
+    for (u32 e = 0; e < n * 3; e++) {
+        u16* h = &first[EDGE_HASH(c + e, c + (e % 3 == 2 ? e - 2 : e + 1))];
+        next[e] = *h; *h = e + 1;
+    }
+    u32 strips = 0, *to = *out;
+    u8 mark = 0;
+    for (u32 t = 0; t < n; t++) {
+        if (used[t]) continue;
+        const Corner* best[STRIP_MOST]; u16 best_of[STRIP_MOST];
+        int best_n = 0;
+        for (int turn = 0; turn < 3; turn++) {
+            const Corner* s[STRIP_MOST] = {c + t * 3 + turn, c + t * 3 + (turn + 1) % 3, c + t * 3 + (turn + 2) % 3};
+            u16 of[STRIP_MOST];                             // the triangle that corner k + 2 completes
+            int k = 3;
+            if (++mark == 0) { memset(trying, 0, n); mark = 1; }
+            trying[t] = mark; of[0] = t;
+            while (k < STRIP_MOST) {
+                const Corner *a = s[k - (k & 1 ? 1 : 2)], *b = s[k - (k & 1 ? 2 : 1)];
+                u32 e = first[EDGE_HASH(a, b)];
+                for (; e; e = next[e - 1]) {
+                    u32 f = (e - 1) / 3, at = (e - 1) % 3;
+                    if (used[f] || trying[f] == mark || !SAME(c + e - 1, a) || !SAME(c + f * 3 + (at + 1) % 3, b)) continue;
+                    s[k] = c + f * 3 + (at + 2) % 3;
+                    of[k - 2] = f; trying[f] = mark;
+                    break;
+                }
+                if (!e) break;
+                k++;
+            }
+            if (k > best_n) { best_n = k; memcpy(best, s, k * sizeof *s); memcpy(best_of, of, (k - 2) * sizeof *of); }
+        }
+        if (to + 1 + best_n * 2 > end) return 0;
+        *to++ = best_n;
+        for (int k = 0; k < best_n; k++) { *to++ = best[k]->uv; *to++ = best[k]->point; }
+        for (int k = 0; k < best_n - 2; k++) used[best_of[k]] = 1;
+        strips++;
+    }
+    *out = to;
+    return strips;
+}
+
+static const Mesh* mesh_get(const DsMesh* in, const s16 (*pose)[3]) {
+    u32 variant = (in->only != NULL) | in->cutout << 1 | (in->alpha != 0) << 2;
     if (!rom_is(in->triangles))            // built by the game each frame: never reuse
         for (Mesh** m = &g_meshes; *m; m = &(*m)->next)
             if ((*m)->key == in->triangles) { Mesh* dead = *m; *m = dead->next; free(dead); break; }
@@ -195,29 +258,48 @@ static const Mesh* mesh_get(const DsMesh* in) {
     u32* refs = (u32*)(((u32)(t + n) + 3) & ~3u);
     rom_read(t, in->triangles, n * sizeof *t);
     rom_read(refs, in->textures, in->texture_count * 8 - ((u32)refs - (u32)(t + n)));
-    Mesh* m = gx_alloc(sizeof *m + n * 3 * sizeof(Corner) + (in->texture_count * 2 + 1) * sizeof(Group));
-    if (!m) { free(t); return NULL; }
+    u32 room = in->texture_count * 2;          // groups, then corners
+    Mesh* m = gx_alloc(sizeof *m + room * sizeof(Group) + n * 3 * sizeof(Corner) + (in->still ? in->point_count * 8 : 0));
+    Corner* loose = m ? gx_alloc(n * 3 * sizeof(Corner) + 4) : NULL;
+    if (!loose) { free(m); free(t); return NULL; }
     m->key = in->triangles; m->variant = variant; m->used = g_frame; m->group_n = 0;
-    m->groups = (Group*)(m->corners + n * 3);
-    Corner* c = m->corners;
-    for (u32 key = 0; key < in->texture_count * 2u; key++) {
+    Group* groups = (Group*)m->corners;
+    Corner* c = loose;
+    for (u32 key = 0; key < room; key++) {
         u32 count = 0;
         for (u32 i = 0; i < n; i++) {
             if (t[i].texture != key >> 1 || (t[i].flags >> 3 & 1) != (key & 1)) continue;
             for (int k = 0; k < 3; k++) *c++ = (Corner){t[i].v[k * 3 + 1] | (u32)t[i].v[k * 3 + 2] << 16, t[i].v[k * 3] * 8};
             count++;
         }
-        if (count) m->groups[m->group_n++] = (Group){refs[(key >> 1) * 2] | (in->cutout ? TEX_CUTOUT : TEX_PLAIN), (key & 1) | in->cutout, count};
+        if (count) groups[m->group_n++] = (Group){refs[(key >> 1) * 2] | (in->cutout ? TEX_CUTOUT : TEX_PLAIN), (key & 1) | in->cutout, count};
     }
     free(t);
+    // As strips, where that takes less, which is nearly everywhere. Not for what is made anew each frame.
+    u32 *start = (u32*)(groups + m->group_n), *to = start, *end = to + (c - loose) * 2;
+    m->strips = rom_is(in->triangles) && !in->alpha;
+    const Corner* from = loose;
+    u16 strips[64];
+    for (u32 i = 0; i < m->group_n && m->strips; from += groups[i++].count * 3)
+        if (i >= 64 || !(strips[i] = strips_make(from, groups[i].count, &to, end))) m->strips = false;
+    if (m->strips) for (u32 i = 0; i < m->group_n; i++) groups[i].count = strips[i];
+    else { memcpy(start, loose, (u8*)c - (u8*)loose); to = end; }
+    free(loose);
+    u32 points_at = to - (u32*)m;
+    if (in->still) { points_widen(pose_near(pose, in->point_count), in->point_count, (u32 (*)[2])to); to += in->point_count * 2; }
+    Mesh* fit = realloc(m, (u8*)to - (u8*)m);
+    if (fit) m = fit;
+    m->groups = (const Group*)m->corners;
+    m->points = in->still ? (const u32 (*)[2])((u32*)m + points_at) : NULL;
     m->next = g_meshes; g_meshes = m;
     return m;
 }
 
 void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], const int32_t o[3]) {
-    const Mesh* mesh = mesh_get(in);
+    const Mesh* mesh = mesh_get(in, pose);
     if (!mesh) return;
-    points_widen(pose, in->point_count, g_points);
+    const void* points = in->still ? mesh->points : NULL;
+    if (!points) { points_widen(pose_near(pose, in->point_count), in->point_count, g_points); points = g_points; }
     glPushMatrix();
     int s = g_shift;
     m4x3 t = {{m[0] >> s, m[3] >> s, m[6] >> s, m[1] >> s, m[4] >> s, m[7] >> s, m[2] >> s, m[5] >> s, m[8] >> s,
@@ -225,17 +307,21 @@ void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], c
     glMultMatrix4x3(&t);
     GFX_COLOR = in->alpha ? RGB15(24, 10, 31) : 0x7FFF;      // see-through: only Kamella's barrier, a purple glow
     if (in->alpha) glPolyFmt(POLY_ALPHA(in->alpha) | POLY_CULL_BACK | POLY_ID(3) | POLY_FOG);
-    const Corner* c = mesh->corners;
+    const void* c = mesh->groups + mesh->group_n;
     for (u32 i = 0; i < mesh->group_n; i++) {
         const Group* g = &mesh->groups[i];
         int slot = texture_slot(g->texture);
         if (slot >= 0) {
             GFX_TEX_FORMAT = in->alpha ? 0 : SLOT_FORMAT(slot, g->alpha);
             GFX_PAL_FORMAT = PALETTE_AT >> 4;
-            GFX_BEGIN = GL_TRIANGLES;
-            fifo_triangles(c, g->count, g_points);
         }
-        c += g->count * 3;
+        if (mesh->strips) {
+            if (slot >= 0) c = fifo_plain_strips(c, points, g->count);
+            else for (int k = 0; k < g->count; k++) c = (const u32*)c + 1 + *(const u32*)c * 2;
+            continue;
+        }
+        if (slot >= 0) { GFX_BEGIN = GL_TRIANGLES; fifo_triangles(c, g->count, points); }
+        c = (const Corner*)c + g->count * 3;
     }
     if (in->alpha) glPolyFmt(SOLID);
     glPopMatrix(1);
@@ -286,6 +372,7 @@ static const void* model_place(const void* points, int point_n, int source_n, co
     int s = g_shift;
     if (source_n) {
         static u32 wide[256][2];
+        pose = pose_near(pose, source_n);
         // the sums have 4 more fraction bits than the game's points; large figures have fewer, to stay within 16 bits
         s32 most = 0;
         for (int i = 0; i < source_n; i++) for (int k = 0; k < 3; k++) most |= pose[i][k] < 0 ? ~pose[i][k] : pose[i][k];

@@ -1,10 +1,17 @@
 # Super Mario Galaxy DS: roadmap
 
-Target: a **regular Nintendo DS** (4 MB RAM, 67 MHz ARM9), not DSi only.
-Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware
-instead of the GBA software renderer.
+Target: the whole of Super Mario Galaxy on a **regular Nintendo DS** (4 MB RAM, 67 MHz ARM9), not DSi only: title,
+file select, prologue, the Observatory opening up dome by dome, all galaxies, 120 stars, the ending and what comes after.
+The order of events and the unlock rules follow the decompiled game, [Petari](https://github.com/SMGCommunity/Petari).
 
-Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see step 4), where not everything has been checked.
+Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware instead of the
+GBA software renderer.
+
+**Where it stands:** 7 of 42 galaxies, 38 of 120 stars, and the Observatory with one working dome. Everything is open
+from the start; there is no story, no file select and no unlocking yet. Steps 4 to 9 are the way from there to the full game.
+
+Status words: **done** = built and checked in melonDS in DS mode. It also runs on a real DS from a flashcart (see
+step 4), where not everything has been checked.
 
 ## 0. Groundwork (done)
 
@@ -60,9 +67,27 @@ Status words: **done** = built and checked in melonDS in DS mode. It also runs o
       map and mission select (first tap points, second chooses). Cannons: the stylus aims, A shoots. Not tried yet: cannons
 
 
-## 4. All levels, bosses, polish
+## 4. Bosses and polish of the galaxies that are in (in progress)
 
-- [ ] Every level and boss played through
+Every fight has to start, take damage, end, and hand over its star, with its cutscenes, music and frame rate checked.
+
+Played by a bot in melonDS (`-DBOSS_BOT`, below), from Mario walking into the arena to the star in the Observatory:
+
+- [x] Dino Piranha (Good Egg 1, speed run 4)
+- [x] King Kaliente (Good Egg 3)
+- [x] Mandibug stack (Honeyhive 2) and Bugaboom (Honeyhive 3)
+- [x] Baron Brrr (Freezeflame 1). Fell to 30 fps: the search for the ground asked too much of the collision each tick
+- [x] Major Burrows (Gusty Garden 2, daredevil run 4). The camera ran into the planet: its two camera types were missing
+      in the level converter
+- [x] Kamella (Deep Dark 1, daredevil run 4). Fell to 30 fps: switches walked all objects, the camera sent out 40 rays a frame
+- [x] Drawing time won back, about 15% in ordinary views: each command word goes out with its parameters in one `stm` (follows the
+      hardware rule below, and works on a real DS), objects are sent as triangle strips, textures and hidden
+      ground are looked up directly, unchanging objects keep their converted points
+- [x] The other missions toured by the bot: Mario next to every group of objects, no crashes, stars taken where he can
+      reach them. All six purple coin missions: the star comes with the last coin
+- [ ] A few places still drop below 60 fps: around the tower of Buoy Base, two rooms of Freezeflame 3
+- [ ] Played by a person: the tour does not solve a mission (rabbits, penguin race, cages, ghost races),
+      and nobody has listened to the boss music on the DS
 - [x] Runs on a real DS from a flashcart (one tried). First try (2026-12-24, one flashcart): black screen, the first second of the
       Observatory music repeating. Not reproduced in melonDS, also not with the game read from a slow virtual SD card or
       with memory full of junk. Changed after it: the card is set up only once, failed card accesses are
@@ -71,9 +96,123 @@ Status words: **done** = built and checked in melonDS in DS mode. It also runs o
       Second try, with the freeze report: a picture with broken level geometry, then "3D hardware stuck" (status 08950100),
       card reads all fine. `fifo_words` sent several commands with one `stm`, which the real hardware does not allow (one
       command word per store instruction, says GBATEK); a polygon left incomplete then locks the 3D hardware up. melonDS
-      does not have that rule. Changed to one store per word, which costs up to 2 ms a frame. With that it works on the DS
-- [ ] Win the time back by sending each command word and its parameters with one `stm`
+      does not have that rule. Changed to one store per word, and with that it works on the DS
 - [x] Public fork, without any game assets: [smg-ds-ai](https://github.com/HDErick/smg-ds-ai)
+
+## 5. The frame of the game: menus, save files, progression
+
+Comes before new galaxies, so that each one added later drops into its place.
+
+- [ ] Title screen, then **file select** with several save files, each with stars, star bits and lives; copy and delete.
+      The save format gets a version number, and today's `smg-ds.sav` is carried over as the first file
+- [ ] One table of all 42 galaxies: dome, stars, comet missions, hidden stars, needed star count (`PowerStarNumTable` and
+      the galaxies' scenario data, both read from the disc by the build; `GameEventFlagTable` and
+      `GameSequenceProgress` in Petari for the rules)
+- [ ] Event flags: Grand Stars, first visits, tutorials seen, star bits given to Hungry Lumas
+- [ ] Missions unlock one after the other; hidden stars and comets stay hidden until found
+- [ ] Prankster comets come and go by Petari's timetable (from 13 stars; purple comets after their own trigger)
+- [ ] All six domes, opened by Grand Stars, each with its own galaxies on the map; the Observatory lights up with them
+- [ ] Hungry Lumas: 400 to 1600 star bits for the seven galaxies they turn into
+- [ ] Pause menu and star list as in the original; the test menu, the level key and "everything open" become a build option
+- [ ] Galaxies not in the port yet are shown as such. Their stars must not block the way: the needed counts are lowered
+      by the stars that cannot be had yet, and go back to the original as galaxies come in
+
+## 6. A converter for any galaxy
+
+The levels in the port came with hand-made recipes for their geometry (`asset_construction/stages/*.pak`). The other 35 galaxies have none.
+What is already general: placement, gravity, cameras, rails and areas are read from the disc for any galaxy
+(`GalaxyLines` in `tools/asset_construction/stages_galaxy.py`).
+
+- [ ] The glass shell of Deep Dark's marble planet: half of its pieces are missing and the rest is white, as in the GBA version
+- [ ] Planet models (J3D) straight to DS display lists, simplified to the limits measured below, textures to 16 colours
+- [ ] Collision from the original collision files
+- [ ] Checked by converting a galaxy that exists already and comparing the two
+- [ ] More than 32 MB: new levels, models and music as files of their own instead of in the 32 MB cartridge window
+- [ ] Report per galaxy: which objects the engine does not know yet
+- [ ] Camera types that the converter still replaces by a camera with a fixed direction. In galaxies of the port:
+      INWARD_TOWER (Observatory, Beach Bowl, Honeyhive, Freezeflame), WATER_PLANET and WATER_PLANET_BOSS (Beach Bowl),
+      MTXREG_PARALLEL (Bugaboom), GROUND, INNER_CYLINDER and TWISTED_PASSAGE (Deep Dark), RAIL_FOLLOW, RAIL_WATCH, TRIPOD_PLANET,
+      FOO_FIGHTER, and CHARMED_VECREG outside boss fights. Elsewhere also TRIPOD_BOSS_JOINT, 2D_SLIDE, CHARMED_TRIPOD_BOSS,
+      RACE_FOLLOW, INWARD_SPHERE, FOO_FIGHTER_PLANET
+
+## 7. The way to the ending
+
+The galaxies without which the story cannot be finished, in the order they are played. 60 stars are needed for the last one.
+
+- [ ] Prologue: Star Festival at Peach's castle (`PeachCastleGardenGalaxy`), then Gateway (`HeavensDoorGalaxy`): rabbits,
+      learning to spin, first Grand Star
+- [ ] Observatory story: Rosalina, Polari, the first dome, Luigi
+- [ ] Dome 1: Bowser Jr.'s Robot Reactor (Megaleg)
+- [ ] Dome 2: Bowser's Star Reactor (Bowser 1), with Space Junk and Battlerock for the stars
+- [ ] Dome 3: Bowser Jr.'s Airship Armada
+- [ ] Dome 4: Bowser's Dark Matter Plant (Bowser 2), with Dusty Dune
+- [ ] Dome 5: Bowser Jr.'s Lava Reactor (King Kaliente again)
+- [ ] Bowser's Galaxy Reactor (Bowser 3), ending, credits
+
+## 8. The rest of the 120 stars
+
+- [ ] Large galaxies: Ghostly, Gold Leaf, Sea Slide, Toy Time, Dreadnought, Melty Molten
+- [ ] Small galaxies: Loopdeeloop, Flipswitch, Rolling Green, Hurry-Scurry, Bubble Breeze, Honeyclimb, Bonefin, Matter Splatter
+- [ ] Hungry Luma galaxies: Sweet Sweet, Sling Pod, Drip Drop, Bigmouth, Sand Spiral, Boo's Boneyard, Snow Cap
+- [ ] Trial galaxies: Rolling Gizmo, Loopdeeswoop, Bubble Blast
+- [ ] New kinds of play they need: ray surfing, star ball, Boo and Spring Mario, flying Mario, bubble, 2D parts
+
+## 9. After the ending
+
+- [ ] Purple coins on the Observatory, Luigi's missions and letters, the library with Rosalina's story, 120 stars, playing as Luigi,
+      Grand Finale (star 121)
+
+## The whole game in numbers
+
+Counted on the disc and in Petari. *Needs*: stars before it opens; Hungry Luma galaxies cost star bits instead. *New objects*: kinds of
+objects that no level in the port uses yet (scenery included), a measure of the work.
+
+| Dome | Galaxy | Name in Petari | Stars | Needs | New objects | In the port |
+|---|---|---|---|---|---|---|
+| Start | Gateway | `HeavensDoor` | 2 | 0 | 40 |  |
+| 1 Terrace | Good Egg | `EggStar` | 6 | 1 |  | yes |
+|  | Honeyhive | `HoneyBeeKingdom` | 6 | 3 |  | yes |
+|  | Loopdeeloop | `SurfingLv1` | 1 | 5 | 14 |  |
+|  | Flipswitch | `FlipPanelEx` | 1 | 7 | 5 |  |
+|  | Bowser Jr.'s Robot Reactor | `TriLegLv1` | 1 | 8 | 41 |  |
+|  | Sweet Sweet | `BeltConveyerEx` | 1 | 7, 400 bits | 13 |  |
+| 2 Fountain | Space Junk | `StarDust` | 6 | 9 | 58 |  |
+|  | Rolling Green | `TamakoroExLv1` | 1 | 11 | 13 |  |
+|  | Battlerock | `BattleShip` | 7 | 12 | 66 |  |
+|  | Bowser's Star Reactor | `KoopaBattleVs1` | 1 | 15 | 24 |  |
+|  | Hurry-Scurry | `BreakDownPlanet` | 1 | 18 | 2 |  |
+|  | Sling Pod | `CocoonEx` | 1 | 400 bits | 12 |  |
+| 3 Kitchen | Beach Bowl | `HeavenlyBeach` | 6 | 16 |  | yes |
+|  | Bubble Breeze | `CubeBubbleExLv1` | 1 | 19 | 19 |  |
+|  | Ghostly | `Phantom` | 6 | 20 | 70 |  |
+|  | Bowser Jr.'s Airship Armada | `KoopaJrShipLv1` | 1 | 23 | 22 |  |
+|  | Buoy Base | `OceanFloaterLand` | 2 | 30 |  | yes |
+|  | Drip Drop | `TearDrop` | 1 | 600 bits | 10 |  |
+| 4 Bedroom | Gusty Garden | `CosmosGarden` | 6 | 24 |  | yes |
+|  | Freezeflame | `IceVolcano` | 6 | 26 |  | yes |
+|  | Dusty Dune | `SandClock` | 7 | 29 | 79 |  |
+|  | Bowser's Dark Matter Plant | `KoopaBattleVs2` | 1 | 33 | 49 |  |
+|  | Honeyclimb | `HoneyBeeEx` | 1 | 42 | 11 |  |
+|  | Bigmouth | `FishTunnel` | 1 | 800 bits | 9 |  |
+| 5 Engine Room | Gold Leaf | `ReverseKingdom` | 6 | 34 | 30 |  |
+|  | Sea Slide | `OceanRing` | 6 | 36 | 26 |  |
+|  | Toy Time | `Factory` | 6 | 40 | 78 |  |
+|  | Bowser Jr.'s Lava Reactor | `FloaterOtaKing` | 1 | 45 | 9 |  |
+|  | Bonefin | `SkullShark` | 1 | 55 | 12 |  |
+|  | Sand Spiral | `TransformationEx` | 1 | 1000 bits | 14 |  |
+| 6 Garden | Deep Dark | `OceanPhantomCave` | 6 | 46 |  | yes |
+|  | Dreadnought | `CannonFleet` | 6 | 48 | 68 |  |
+|  | Matter Splatter | `DarkRoom` | 1 | 50 | 14 |  |
+|  | Melty Molten | `HellProminence` | 6 | 52 | 92 |  |
+|  | Boo's Boneyard | `TeresaMario2D` | 1 | 1200 bits | 14 |  |
+|  | Snow Cap | `SnowCapsule` | 1 | 1600 bits | 8 |  |
+| Centre | Bowser's Galaxy Reactor | `KoopaBattleVs3` | 1 | 60 | 47 |  |
+| Trials | Rolling Gizmo | `TamakoroExLv2` | 1 | green stars | 21 |  |
+|  | Loopdeeswoop | `SurfingLv2` | 1 | green stars | 10 |  |
+|  | Bubble Blast | `CubeBubbleExLv2` | 1 | green stars | 18 |  |
+| After 120 | Grand Finale | `PeachCastleFinal` | 1 | 120, twice | 11 |  |
+
+841 kinds of objects in all are new, most of them scenery that the converter of step 6 has to take care of. Many are shared.
 
 ## Measured: how close each level is to the DS limits
 
@@ -101,7 +240,7 @@ by Deep Dark's ghost ship) still reach the limit for a frame now and then, and c
 
 ## Known problems
 
-- SELECT jumps to the next level: a test key kept from the GBA version, as is the "Galaxy Test Menu".
+- SELECT jumps to the next level: a test key kept from the GBA version, as is the "Galaxy Test Menu" (goes in step 5).
 - Without SD card access nothing is saved; the lower screen says so.
 
 ## Test options
@@ -110,6 +249,15 @@ by Deep Dark's ghost ship) still reach the limit for a frame now and then, and c
 `-DAUTOTEST={frame,keys},...`, `-DTEST_OPEN=statement`, `-DLOOK_AT=type,which,distance,height,seconds`,
 `-DLOOK_MARIO=distance,height,sideways`, `-DAUTOTOUCH={frame,x,y},...` (x < 0: lifted), `-DTEST_TICK=statement`,
 `-DHOP=frames`, `-DSTATS -DSLOW` (the slowest frames), `-DOLD_MODELS`, `-DGALLERY=firstpage` (old and new objects side by side), `-DTITLE_SPEED=n`, `-DSWEEP=first,count`, `-DSTATS -DSOUND_TEST=1463` (1232 for effects).
+
+`-DSTATS -DBOSS_BOT`: the game plays by itself. In a mission with a boss it fights and takes the star; in any other it stands
+Mario next to the objects one after the other, notes where frames take longer than 16 ms (`SLOW id/ms`), then goes for the
+star, and carries on with the next mission. `-DBOT_NO_SWITCH`: the fight is started by Mario walking into its area instead of
+by its switch. `-DBOT_CAMERA`: camera numbers every second. `-DBOT_STAY`: Mario stays at the object whose id is the fourth
+number of `bot_mission` (`source/game/boss_bot.c`).
+
+`-DSTATS -DSAMPLE=microseconds`: a profiler, for frames whose game logic takes longer than that (`-DSAMPLE_DRAW`: whose drawing does).
+Lists pieces of 128 bytes of code and how often the processor was found there; `i` means instruction memory.
 
 ## Not for publishing
 

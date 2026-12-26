@@ -273,7 +273,7 @@ static int camera_type(const char *s, const char *path, int line) {
         "CAM_TYPE_EYEPOS_FIX", "CAM_TYPE_EYEPOS_FIX_THERE", "CAM_TYPE_CHARMED_FIX", "CAM_TYPE_TOWER",
         "CAM_TYPE_TOWER_POS", "CAM_TYPE_OBJ_PARALLEL", "CAM_TYPE_CUBE_PLANET", "CAM_TYPE_FRONT_AND_BACK",
         "CAM_TYPE_TRUNDLE", "CAM_TYPE_MEDIAN_PLANET", "CAM_TYPE_WATER_FOLLOW", "CAM_TYPE_SPIRAL_DEMO",
-        "CAM_TYPE_CHARMED_VECREG_TOWER",
+        "CAM_TYPE_CHARMED_VECREG_TOWER", "CAM_TYPE_MEDIAN_TOWER",
     };
     for (int i = 0; i < CAM_TYPE_COUNT; i++)
         if (!strcmp(names[i], s)) return i;
@@ -983,12 +983,13 @@ StageArea area_to_asset(const AreaDef *d) {
 StageCamera camera_to_asset(const CameraDef *c) {
     StageCamera a = { 0 };
 
-    a.type = (uint8_t)(c->type == CAM_CHARMED_VECREG_TOWER && !c->reg_type ? CAM_XZ_PARA : c->type);
+    int steered = c->type == CAM_CHARMED_VECREG_TOWER || c->type == CAM_MEDIAN_TOWER;
+    a.type = (uint8_t)(steered && !c->reg_type ? CAM_XZ_PARA : c->type);
     a.vpan = (uint8_t)c->vpan;
     a.camint = (int16_t)c->camint;
     a.evfrm = (int16_t)c->evfrm;
     a.num1 = (int16_t)c->num1;
-    a.num2 = (int16_t)(c->type == CAM_CHARMED_VECREG_TOWER ? c->reg_id : c->num2);
+    a.num2 = (int16_t)(steered ? c->reg_id : c->num2);
     a.pad = (uint8_t)c->reg_type;
     a.angle_a = q12(c->angle_a);
     a.angle_b = q12(c->angle_b);
@@ -999,7 +1000,7 @@ StageCamera camera_to_asset(const CameraDef *c) {
     a.dist = fx(c->dist);
 
     int axis_dir = c->type == CAM_TOWER || c->type == CAM_TOWER_POS || c->type == CAM_FRONT_AND_BACK ||
-                   c->type == CAM_TRUNDLE || c->type == CAM_CHARMED_VECREG_TOWER;
+                   c->type == CAM_TRUNDLE || steered;
     int up_dir = c->type == CAM_POINT_FIX || c->type == CAM_CHARMED_FIX;
     for (int k = 0; k < 3; k++) {
         a.offset[k] = fx(c->offset[k]);

@@ -244,6 +244,10 @@ static bool gcam_registered_vec(const StageCamera* cp, v3* out){
            a->stage_index >= (int)g_game.stage.header->object_count)
             continue;
         const StageObject* placed = &g_game.stage.objects[a->stage_index];
+        if(a->type == OBJ_DODORYU){                    // always number 0; the camera looks at its middle
+            *out = v3_add(a->position, v3_scale14(a->up, FX(150)));
+            return true;
+        }
         if(placed->args[7] != cp->num2) continue;
         *out = a->position;
         return true;
@@ -273,6 +277,27 @@ __attribute__((noinline)) static void gcam_charmed_tower(const StageCamera* cp, 
     g_gcam.up = axis;
 }
 
+// Between Mario and the boss, from outside the tower they walk around. Turns by half a degree per tick at most.
+__attribute__((noinline)) static void gcam_median_tower(const StageCamera* cp, const CamTarget* t, v3 prev_eye){
+    v3 registered = t->pos;
+    gcam_registered_vec(cp, &registered);
+    v3 axis = v3_direction14(gcam_v32(cp->axis), gcam_v16(cp->zone_up)), base = gcam_v32(cp->wpoint);
+    v3 watch = v3_add(gcam_watch(cp, t, false), v3_scale14(v3_sub(registered, t->pos), cp->up[1] << 2));
+    v3 front = v3_direction14(v3_reject14(v3_sub(watch, base), axis), v3_tangent14(t->front, axis, t->up));
+    v3 before = v3_reject14(v3_sub(prev_eye, base), axis);
+    if(!g_gcam.reset && (before.x | before.y | before.z)){
+        before = v3_direction14(before, front);
+        fx turn = angle_between14(before, front), limit = FX_PI * g_cam_ticks / 360;
+        if(turn > limit)
+            front = v3_rotate_axis14(before, axis, v3_dot14(v3_cross14(before, front), axis) >= 0 ? limit : -limit);
+    }
+    v3 side = v3_cross14(front, axis);
+    fx angle = gcam_q12_to_fx(cp->angle_a);
+    g_gcam.watch = watch;
+    g_gcam.eye = v3_add(watch, v3_scale14(v3_rotate_axis14(front, side, angle), cp->dist));
+    g_gcam.up = v3_rotate_axis14(axis, side, angle);
+}
+
 static void gcam_pose(const StageCamera* cp, const CamTarget* t, const KeyState* keys){
     GalaxyCamera* c = &g_gcam;
     v3 zup = gcam_v16(cp->zone_up);
@@ -285,6 +310,7 @@ static void gcam_pose(const StageCamera* cp, const CamTarget* t, const KeyState*
     switch(cp->type){
     case CAM_SPIRAL: gcam_spiral(cp, t); break;
     case CAM_CHARMED_VECREG_TOWER: gcam_charmed_tower(cp, t); break;
+    case CAM_MEDIAN_TOWER: gcam_median_tower(cp, t, prev_eye); break;
     case CAM_XZ_PARA:
     default: {
         v3 watch = gcam_vpan(cp, gcam_watch(cp, t, false));
@@ -1034,7 +1060,8 @@ static bool camera_galaxy_update(fx dt, const KeyState* keys){
              : source == CAMSRC_EVENT ? GCAM_EVENT_CAP
                                       : GCAM_DIST_CAP;
 
-    int anchor_height = cp->type == CAM_CHARMED_VECREG_TOWER || cp->type == CAM_TRUNDLE ? 0
+    int anchor_height = cp->type == CAM_CHARMED_VECREG_TOWER || cp->type == CAM_MEDIAN_TOWER ||
+                                cp->type == CAM_TRUNDLE               ? 0
                         : level_camera_low_anchor(cp, source, chunk)                    ? 80
                                                                                         : -1;
     bool fixed = gcam_fixed_camera() && cp->type == CAM_POINT_FIX;

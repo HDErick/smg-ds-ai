@@ -53,7 +53,10 @@ PENGUIN_CAMERA = "e:\u30da\u30f3\u30ae\u30f3\u30b9\u30b1\u30fc\u30bf\u30fc\u56fa
 PENGUIN_PHASES = ("\u958b\u59cb", "\u7d42\u4e86")
 TRAPEZE_CAMERA = "e:\u7a7a\u4e2d\u30d6\u30e9\u30f3\u30b3\u56fa\u6709%03d"
 BEE_CAMERA = "e:\u65b0\u5909\u8eab\u30aa\u30d6\u30b8\u30a7[\u30cf\u30c1]\u56fa\u6709\u51fa\u73fe%d%03d"
-BOSS_STINKBUG = "\u30dc\u30b9\u30ab\u30e1\u30e0\u30b7-"
+CAMERA_REGISTERS = {        # bosses whose position steers a camera, by the name they are registered under
+    "\u30dc\u30b9\u30ab\u30e1\u30e0\u30b7": "bossstinkbug",
+    "\u30c9\u30c9\u30ea\u30e5\u30a6": "dodoryu",
+}
 GCAPTURE_DEMO = "G\u30ad\u30e3\u30d7\u30c1\u30e3\u30fc\u51fa\u73fe"
 GCAPTURE_CAMERA = "e:" + GCAPTURE_DEMO + "[\u51fa\u73fe\u30ab\u30e1\u30e9]"
 FLOATER_DEMO = "\u30d5\u30ed\u30fc\u30bf\u30fc\u56fa\u5b9a\u5177\uff11"
@@ -630,11 +633,14 @@ class GalaxyLines:
         elif t in ("CAM_TYPE_TOWER", "CAM_TYPE_TOWER_POS", "CAM_TYPE_FRONT_AND_BACK", "CAM_TYPE_TRUNDLE"):
             o += ["wpoint=%s" % fmt_csv(zpoint(wpoint)), "axis=%s" % fmt_csv(zdir(axis)),
                   "up=%s" % fmt_csv([up[0] / GAME_UNIT, up[1], up[2]])]
-        elif t == "CAM_TYPE_CHARMED_VECREG_TOWER":
-            register = str(r.get("string", ""))
-            if register.startswith(BOSS_STINKBUG):
-                o += ["reg=bossstinkbug,%d" % int(register.rsplit("-", 1)[1])]
+        elif t in ("CAM_TYPE_CHARMED_VECREG_TOWER", "CAM_TYPE_MEDIAN_TOWER"):
+            name, _, number = str(r.get("string", "")).rpartition("-")
+            if name in CAMERA_REGISTERS:
+                o += ["reg=%s,%d" % (CAMERA_REGISTERS[name], int(number))]
             o += ["wpoint=%s" % fmt_csv(zpoint(wpoint)), "axis=%s" % fmt_csv(zdir(axis))]
+            if t == "CAM_TYPE_MEDIAN_TOWER":        # least and greatest distance, share of the way to the boss
+                o[0] = "dist=%.4f" % (up[0] / GAME_UNIT)
+                o += ["up=%s" % fmt_csv([up[1] / GAME_UNIT, up[2], 0.0])]
         elif t == "CAM_TYPE_OBJ_PARALLEL":
             lv = [cos(angle_a) * sin(angle_b), -sin(angle_a), cos(angle_a) * cos(angle_b)]
             lu = [sin(angle_a) * sin(angle_b), cos(angle_a), sin(angle_a) * cos(angle_b)]

@@ -33,28 +33,52 @@
     .endm
 
 @ void fifo_words(const u32* from, u32 count)
-@ any mix of commands and parameters, so each word needs a store of its own
+@ groups of a command word and its parameters, marked by convert.py: usually four parameters, else bit 31 is set and
+@ bits 7, 15 and 23 hold their number less one
 begin fifo_words
     push {r4-r11, lr}
     ldr r12, =GXFIFO
-    subs r1, r1, #8
-    blt 2f
-1:  tst r1, #0x38                   @ every 64 words
-    bne 4f
-    room r2
-    tst r1, r1
-4:  ldmia r0!, {r2-r8, r10}
-    .irp word, r2, r3, r4, r5, r6, r7, r8, r10
-    str \word, [r12]
-    .endr
-    subs r1, r1, #8
-    bge 1b
-2:  adds r1, r1, #8
-3:  ldrgt r2, [r0], #4
-    strgt r2, [r12]
-    subsgt r1, r1, #1
+    cmp r1, #0
+    ble 6f
+1:  room r2
+    mov r9, #12                     @ groups until the next look at the queue
+2:  ldmia r0!, {r2-r6}
+    cmp r2, #0
+    blt 4f
+    stmia r12, {r2-r6}
+    subs r1, r1, #5
+    ble 6f
+3:  subs r9, r9, #1
+    bgt 2b
+    b 1b
+4:  mov r7, r2, lsr #7
+    and r7, r7, #1
+    tst r2, #0x8000
+    orrne r7, r7, #2
+    tst r2, #0x800000
+    orrne r7, r7, #4                @ parameters - 1
+    bic r2, r2, #0x80000000
+    bic r2, r2, #0x800000
+    bic r2, r2, #0x8000
+    bic r2, r2, #0x80
+    rsbs r8, r7, #3
+    ble 5f
+    sub r0, r0, r8, lsl #2          @ fewer than four: some of the words read belong to the next group
+    str r2, [r12]
+    str r3, [r12]
+    cmp r7, #1
+    strge r4, [r12]
+    strgt r5, [r12]
+    b 8f
+5:  stmia r12, {r2-r6}
+7:  ldr r2, [r0], #4
+    adds r8, r8, #1
+    str r2, [r12]
+    bmi 7b
+8:  sub r1, r1, r7
+    subs r1, r1, #2
     bgt 3b
-    pop {r4-r11, pc}
+6:  pop {r4-r11, pc}
 
 @ const u32* fifo_strips(const u32* corners, const void* points, u32 strips)
 @ a strip: count, then colour << 16 | point * 8, texture coordinates. A point: x | y << 16, z
@@ -92,6 +116,26 @@ begin fifo_triangles
     stmia r12, {r3-r6}
     .endr
     subs r1, r1, #1
+    bne 1b
+    pop {r4-r11, pc}
+
+@ const u32* fifo_plain_strips(const u32* corners, const void* points, u32 strips)
+@ a strip: count, then corners as for fifo_triangles
+begin fifo_plain_strips
+    push {r4-r11, lr}
+    ldr r12, =GXFIFO
+    ldr r3, =0x2322
+1:  room r9
+    ldr r9, [r0], #4
+    mov r4, #2
+    str r4, [r12, #0x100]           @ GFX_BEGIN: triangle strip
+2:  ldmia r0!, {r4, r5}
+    subs r9, r9, #1
+    add r5, r1, r5
+    ldmia r5, {r5, r6}
+    stmia r12, {r3-r6}
+    bne 2b
+    subs r2, r2, #1
     bne 1b
     pop {r4-r11, pc}
 

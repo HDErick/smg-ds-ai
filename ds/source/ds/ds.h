@@ -36,6 +36,7 @@ typedef struct {
     uint16_t only_count;
     uint8_t alpha;                      // 1..30 = see-through, 0 = solid
     bool cutout;                        // black texels are holes
+    bool still;                         // the pose is always the same
 } DsMesh;
 void gx_init(void);
 void* gx_alloc(uint32_t bytes);        // malloc that gives up cached character meshes when memory is short
