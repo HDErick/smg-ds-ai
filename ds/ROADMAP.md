@@ -7,8 +7,9 @@ The order of events and the unlock rules follow the decompiled game, [Petari](ht
 Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware instead of the
 GBA software renderer.
 
-**Where it stands:** 9 of 42 galaxies, 40 of 120 stars, and the Observatory with one working dome. Title,
-save files and unlocking are in; there is no story yet. Steps 6 to 11 are the way from there to the full game.
+**Where it stands:** 9 of 42 galaxies with their 40 of 120 stars play much as they should. Another 32 (all but the Grand Finale)
+can be entered, walked through and left with a star, but without much of what makes them special: story, races, Boo and Spring Mario
+and many enemies are missing. Megaleg, Bowser (twice) and Bowser Jr.'s airship are in, from the original models. Riding on water, the rolling ball and the bubble are in as this port's own designs. Title, save files and unlocking are in; there is no story yet.
 
 | Step | |
 |---|---|
@@ -16,8 +17,9 @@ save files and unlocking are in; there is no story yet. Steps 6 to 11 are the wa
 | 4: bosses, looks and speed of the galaxies that are in | done, except for checks on a real DS and by a person |
 | 5: title, save files, progression | main part done, not yet tried on a real DS |
 | 6: a converter for any galaxy, with automatic polygon reduction | works, first new galaxy in; open points under "Known limitations" |
-| 7: the way to the ending | **in progress** |
-| 8 and 9: the rest of the 120 stars, after the ending | to do |
+| 7: the way to the ending | **in progress**: every level is in and Gateway's chain of tasks works, domes 1 to 4 have their original bosses; dome 5, the last fight and the story are missing |
+| 8: the rest of the 120 stars | **in progress**: every level is in, so are riding on water, rolling ball and bubble; the other new kinds of play are missing |
+| 9: after the ending | to do |
 | 10: title, file select and maps that look like the original's | to do, once every galaxy and star is in |
 | 11: the pre-rendered cinematics | to do, low priority |
 
@@ -196,23 +198,49 @@ small galaxies whose objects are nearly all there come in along the way.
       Thwomps that crush Mario, three drums that turn, four blocks that slide, four wedges (the wedges in every mission). In the comet
       mission everything but the wedges is faster, by the original's numbers: Thwomps 2.5 times, the rest twice
 
+- [x] Every level of the way to the ending is converted and can be entered: castle gardens, Gateway, the Bowser and Bowser Jr. galaxies
+- [x] Gateway from start to end: three runaways, the meeting place, both groups of enemies, the talking Lumas that open launcher and pipe,
+      the inner puzzle of 16 panels, the cage, the Grand Star. Simplified: the enemy chief is one large ordinary enemy, cages are crystals,
+      the meeting places are invisible. Checked by a test that puts Mario at each place in order, not played by hand
 - [ ] Prologue: Star Festival at Peach's castle (`PeachCastleGardenGalaxy`), then Gateway (`HeavensDoorGalaxy`): rabbits,
       learning to spin, first Grand Star
 - [ ] Observatory story: Rosalina, Polari, the first dome, Luigi
-- [ ] Dome 1: Bowser Jr.'s Robot Reactor (Megaleg)
-- [ ] Dome 2: Bowser's Star Reactor (Bowser 1), with Space Junk and Battlerock for the stars
-- [ ] Dome 3: Bowser Jr.'s Airship Armada
-- [ ] Dome 4: Bowser's Dark Matter Plant (Bowser 2), with Dusty Dune
+- [x] Domes 1 to 4: the original bosses. Models, pictures and movements are converted from the user's disc (`tools/bosses.py`, `hires.py`,
+      `machine` in `galaxies.json`); how they fight is written anew for this port, to play like the original. Three hits each, quicker with
+      every hit; beating one brings out the Grand Star, which opens the next dome. Who loses all health starts again at the fight
+  - [x] Dome 1, Robot Reactor: **Megaleg** (`megaleg.c`). It walks around its planet on three legs and stamps on Mario. Every part is solid and
+        has its own gravity: jump onto a foot, run up the leg, lead the Bullet Bills into the glass dome on its head
+  - [x] Dome 2, Star Reactor: **Bowser** (`bowser.c`). Shock waves, fire, his rolling shell; lure him onto a glass plate over the lava, then spin
+  - [x] Dome 3, Airship Armada: **Bowser Jr.** and his ship (`bowserjr.c`). Cannonballs and Bullet Bills; spin a Koopa on the deck, take its shell
+        and throw it. Koopas (`koopa.c`) now also walk in the other galaxies that have them. The ships are linked by sling stars instead of cannons
+  - [x] Dome 4, Dark Matter Plant: **Bowser** again, with his later attacks
+- [ ] The rest of those four levels: the enemies, switches and stairs in the table at the end, Dusty Dune, Space Junk and Battlerock
 - [ ] Dome 5: Bowser Jr.'s Lava Reactor (King Kaliente again)
 - [ ] Bowser's Galaxy Reactor (Bowser 3), ending, credits
 
 ## 8. The rest of the 120 stars
 
+- [x] All of them converted: every level loads and shows, and mission 1 ends with a star in each (missions 2 and 3 checked in five of the
+      large galaxies). In Dusty Dune and Melty Molten a crystal cage has to be broken first, in Lava Reactor the king has to be beaten;
+      those three were not played to the star
+- [x] Shared objects: platforms that move on rails, turn or wait for Mario, conveyor plates, space mines, fire bars, meteors, lava geysers,
+      fire nozzles, sticky walls, sling pods (hang on, pull with the stylus, let go)
+- [x] Poles can be climbed in the converted levels too, and are no longer as thick as they are tall
+- [x] Launchers and stars that wait for something the engine lacks are there from the start (`open_ways`, `early_stars` in `galaxy.py`)
+
+Ticked below when a galaxy has its own objects, not only its level:
+
 - [ ] Large galaxies: Ghostly, Gold Leaf, Sea Slide, Toy Time, Dreadnought, Melty Molten
 - [ ] Small galaxies: Loopdeeloop, ~~Flipswitch~~, Rolling Green, ~~Hurry-Scurry~~, Bubble Breeze, Honeyclimb, Bonefin, Matter Splatter
 - [ ] Hungry Luma galaxies: Sweet Sweet, Sling Pod, Drip Drop, Bigmouth, Sand Spiral, Boo's Boneyard, Snow Cap
 - [ ] Trial galaxies: Rolling Gizmo, Loopdeeswoop, Bubble Blast
-- [ ] New kinds of play they need: ray surfing, star ball, Boo and Spring Mario, flying Mario, bubble, 2D parts
+- [x] Riding on water (Loopdeeloop, Loopdeeswoop): a raft on a course of this port's own; left and right steer, up is faster, down brakes,
+      A hops. One lap brings the star. The original's penguin race is not in
+- [x] Rolling ball (Rolling Green, Rolling Gizmo): Mario runs on top, the pad rolls, A hops over steps of up to 400 units. Rails, holes, dash
+      plates and the last cup work
+- [x] Bubble (Bubble Breeze, Bubble Blast; the ones in Gold Leaf were not tried): the stylus blows it away from where it points, or the pad
+      pushes, A gets out. Mines and deadly walls burst it. The code is in `rides.c`, the models are this port's own too
+- [ ] New kinds of play still missing: Boo and Spring Mario, flying Mario, 2D parts
 
 ## 9. After the ending
 
@@ -279,7 +307,7 @@ a few at a time; the amount is kept in the save file. Once full, it turns into i
 **First times and endings**
 
 - [ ] *Now:* explained once: each of Mario's suits, life and 1-up mushrooms
-- [ ] Lessons for ray surfing and the star ball
+- [ ] Lessons for riding on water, the ball and the bubble
 - [ ] Opening scenes: the prologue, and the first arrival in a galaxy
 - [ ] Ending and credits; purple comets start only then. Second ending with 120 stars; after it, playing as Luigi. With 120 stars as both,
       Grand Finale opens
@@ -288,50 +316,51 @@ a few at a time; the amount is kept in the save file. Once full, it turns into i
 
 Counted on the disc and in Petari. *Needs*: stars before it opens; Hungry Luma galaxies cost star bits instead. *New objects*: kinds of
 objects that no level in the port uses yet (scenery included), a measure of the work.
+*In the port*: enter = level and star only; boss = with its original boss (step 7); own ride = with this port's own kind of play (step 8).
 
 | Dome | Galaxy | Name in Petari | Stars | Needs | New objects | In the port |
 |---|---|---|---|---|---|---|
-| Start | Gateway | `HeavensDoor` | 2 | 0 | 40 |  |
+| Start | Gateway | `HeavensDoor` | 2 | 0 | 40 | enter |
 | 1 Terrace | Good Egg | `EggStar` | 6 | 1 |  | yes |
 |  | Honeyhive | `HoneyBeeKingdom` | 6 | 3 |  | yes |
-|  | Loopdeeloop | `SurfingLv1` | 1 | 5 | 14 |  |
+|  | Loopdeeloop | `SurfingLv1` | 1 | 5 | 14 | own ride |
 |  | Flipswitch | `FlipPanelEx` | 1 | 7 | 5 | yes |
-|  | Bowser Jr.'s Robot Reactor | `TriLegLv1` | 1 | 8 | 41 |  |
-|  | Sweet Sweet | `BeltConveyerEx` | 1 | 7, 400 bits | 13 |  |
-| 2 Fountain | Space Junk | `StarDust` | 6 | 9 | 58 |  |
-|  | Rolling Green | `TamakoroExLv1` | 1 | 11 | 13 |  |
-|  | Battlerock | `BattleShip` | 7 | 12 | 66 |  |
-|  | Bowser's Star Reactor | `KoopaBattleVs1` | 1 | 15 | 24 |  |
+|  | Bowser Jr.'s Robot Reactor | `TriLegLv1` | 1 | 8 | 41 | boss |
+|  | Sweet Sweet | `BeltConveyerEx` | 1 | 7, 400 bits | 13 | enter |
+| 2 Fountain | Space Junk | `StarDust` | 6 | 9 | 58 | enter |
+|  | Rolling Green | `TamakoroExLv1` | 1 | 11 | 13 | own ride |
+|  | Battlerock | `BattleShip` | 7 | 12 | 66 | enter |
+|  | Bowser's Star Reactor | `KoopaBattleVs1` | 1 | 15 | 24 | boss |
 |  | Hurry-Scurry | `BreakDownPlanet` | 1 | 18 | 2 | yes |
-|  | Sling Pod | `CocoonEx` | 1 | 400 bits | 12 |  |
+|  | Sling Pod | `CocoonEx` | 1 | 400 bits | 12 | enter |
 | 3 Kitchen | Beach Bowl | `HeavenlyBeach` | 6 | 16 |  | yes |
-|  | Bubble Breeze | `CubeBubbleExLv1` | 1 | 19 | 19 |  |
-|  | Ghostly | `Phantom` | 6 | 20 | 70 |  |
-|  | Bowser Jr.'s Airship Armada | `KoopaJrShipLv1` | 1 | 23 | 22 |  |
+|  | Bubble Breeze | `CubeBubbleExLv1` | 1 | 19 | 19 | own ride |
+|  | Ghostly | `Phantom` | 6 | 20 | 70 | enter |
+|  | Bowser Jr.'s Airship Armada | `KoopaJrShipLv1` | 1 | 23 | 22 | boss |
 |  | Buoy Base | `OceanFloaterLand` | 2 | 30 |  | yes |
-|  | Drip Drop | `TearDrop` | 1 | 600 bits | 10 |  |
+|  | Drip Drop | `TearDrop` | 1 | 600 bits | 10 | enter |
 | 4 Bedroom | Gusty Garden | `CosmosGarden` | 6 | 24 |  | yes |
 |  | Freezeflame | `IceVolcano` | 6 | 26 |  | yes |
-|  | Dusty Dune | `SandClock` | 7 | 29 | 79 |  |
-|  | Bowser's Dark Matter Plant | `KoopaBattleVs2` | 1 | 33 | 49 |  |
-|  | Honeyclimb | `HoneyBeeEx` | 1 | 42 | 11 |  |
-|  | Bigmouth | `FishTunnel` | 1 | 800 bits | 9 |  |
-| 5 Engine Room | Gold Leaf | `ReverseKingdom` | 6 | 34 | 30 |  |
-|  | Sea Slide | `OceanRing` | 6 | 36 | 26 |  |
-|  | Toy Time | `Factory` | 6 | 40 | 78 |  |
-|  | Bowser Jr.'s Lava Reactor | `FloaterOtaKing` | 1 | 45 | 9 |  |
-|  | Bonefin | `SkullShark` | 1 | 55 | 12 |  |
-|  | Sand Spiral | `TransformationEx` | 1 | 1000 bits | 14 |  |
+|  | Dusty Dune | `SandClock` | 7 | 29 | 79 | enter |
+|  | Bowser's Dark Matter Plant | `KoopaBattleVs2` | 1 | 33 | 49 | boss |
+|  | Honeyclimb | `HoneyBeeEx` | 1 | 42 | 11 | enter |
+|  | Bigmouth | `FishTunnel` | 1 | 800 bits | 9 | enter |
+| 5 Engine Room | Gold Leaf | `ReverseKingdom` | 6 | 34 | 30 | enter |
+|  | Sea Slide | `OceanRing` | 6 | 36 | 26 | enter |
+|  | Toy Time | `Factory` | 6 | 40 | 78 | enter |
+|  | Bowser Jr.'s Lava Reactor | `FloaterOtaKing` | 1 | 45 | 9 | enter |
+|  | Bonefin | `SkullShark` | 1 | 55 | 12 | enter |
+|  | Sand Spiral | `TransformationEx` | 1 | 1000 bits | 14 | enter |
 | 6 Garden | Deep Dark | `OceanPhantomCave` | 6 | 46 |  | yes |
-|  | Dreadnought | `CannonFleet` | 6 | 48 | 68 |  |
-|  | Matter Splatter | `DarkRoom` | 1 | 50 | 14 |  |
-|  | Melty Molten | `HellProminence` | 6 | 52 | 92 |  |
-|  | Boo's Boneyard | `TeresaMario2D` | 1 | 1200 bits | 14 |  |
-|  | Snow Cap | `SnowCapsule` | 1 | 1600 bits | 8 |  |
-| Centre | Bowser's Galaxy Reactor | `KoopaBattleVs3` | 1 | 60 | 47 |  |
-| Trials | Rolling Gizmo | `TamakoroExLv2` | 1 | green stars | 21 |  |
-|  | Loopdeeswoop | `SurfingLv2` | 1 | green stars | 10 |  |
-|  | Bubble Blast | `CubeBubbleExLv2` | 1 | green stars | 18 |  |
+|  | Dreadnought | `CannonFleet` | 6 | 48 | 68 | enter |
+|  | Matter Splatter | `DarkRoom` | 1 | 50 | 14 | enter |
+|  | Melty Molten | `HellProminence` | 6 | 52 | 92 | enter |
+|  | Boo's Boneyard | `TeresaMario2D` | 1 | 1200 bits | 14 | enter |
+|  | Snow Cap | `SnowCapsule` | 1 | 1600 bits | 8 | enter |
+| Centre | Bowser's Galaxy Reactor | `KoopaBattleVs3` | 1 | 60 | 47 | enter |
+| Trials | Rolling Gizmo | `TamakoroExLv2` | 1 | green stars | 21 | own ride |
+|  | Loopdeeswoop | `SurfingLv2` | 1 | green stars | 10 | own ride |
+|  | Bubble Blast | `CubeBubbleExLv2` | 1 | green stars | 18 | own ride |
 | After 120 | Grand Finale | `PeachCastleFinal` | 1 | 120, twice | 11 |  |
 
 841 kinds of objects in all are new, most of them scenery that the converter of step 6 has to take care of. Many are shared.
@@ -372,6 +401,16 @@ are in, the missing objects were found by looking for each object of the disc at
 - [ ] Speed run comets: the time limit is set only for Good Egg 4; each new galaxy with one needs its time in `missions.c`
 - [ ] Not solved by the test bot, so never played to the end here: catching rabbits, the penguin race, opening cages, the ghost races
 - [ ] The bot does not always land the last hit on Kamella
+- [ ] The four bosses of domes 1 to 4, water, ball and bubble were tried by a bot that is put in place and steers by itself, so how hard and how pleasant they are
+      nobody has judged. Not played in one go: the way to each boss, Rolling Green's meadow with the holes, and in Rolling Gizmo the first
+      zigzag and the two blocks that move across the last road (they push the bot off). In both bubble levels the bubble was set down near
+      the star; the way between, the mines and the stylus wind were not played
+- [ ] The bosses of domes 1 to 4 were written from how the original plays, not measured against it: timing, speed and distances differ. They have
+      no voices of their own and borrow sounds of other bosses; there are no scenes before and after a fight
+- [ ] Megaleg: his way of walking is computed, the original's animations for it are not used; the searchlight, the guard wall and the lower
+      cannons are missing. Drawing him whole takes most of what the DS can show, so frames below 60 fps happen while he fills the picture
+- [ ] Bowser Jr.: in the back corner of the deck, by the cabin, the camera looks down steeply
+- [ ] Koopas outside the airship (Bigmouth, Dreadnought, Dusty Dune, Sea Slide, Space Junk) have not been looked at
 
 **Objects that are not in the engine, galaxies that are in**
 
@@ -390,8 +429,14 @@ are in, the missing objects were found by looking for each object of the disc at
 
 **Levels and drawing**
 
+- [ ] Only Mario stands on moving platforms; enemies and the camera pass through them. At most 24 different platform shapes in a level
+- [ ] Galaxies that reach the limit of 2048 polygons in places, so that far scenery drops out: Bubble Breeze, Robot Reactor, Galaxy Reactor
+      (frames up to 26 ms), Ghostly, Toy Time. Odd looks not looked into: Bonefin partly black, large pale surfaces near stars, sparse Melty Molten
+- [ ] Poles are stretched as a whole, so the brown foot of a tall one is too long
+- [ ] The stalks of the sling pods are not drawn. Pull and shot of a pod were tested by setting its position, not with a stylus
+
 - [ ] Areas for light, bloom, depth of field, blur, lens flares, mirrors, heat haze and echo are ignored in every galaxy
-- [ ] Converted galaxies: small round planets are angular; moving parts stand still; animated scenery needs code or is left out; small separate
+- [ ] Converted galaxies: small round planets are angular; animated scenery needs code or is left out; small separate
       parts can be left out by the reduction; music changes inside a level are ignored; one kind of gravity (cone) is missing
 - [ ] Most a converted level can have: 29,000 triangles to stand on, 32,000 points close by, 1,535 points far away. Very large galaxies may have to be split
 - [ ] Camera types replaced by a fixed direction: list in step 6
@@ -409,48 +454,51 @@ are in, the missing objects were found by looking for each object of the disc at
 - [ ] Mario's movement was never compared side by side with the original or the GBA version
 
 **Not tried on a real DS** (one flashcart tried in all): four sound effects, Rosalina and the bosses from the original models, the energy ball,
-everything of step 5, Hurry-Scurry, Flipswitch
+everything of step 5, Hurry-Scurry, Flipswitch, every converted galaxy, the bosses of domes 1 to 4, water, ball and bubble
 
 ## What each missing galaxy still needs
 
 Kinds of objects that the engine lacks and that are more than still scenery, by their names on the disc. The number is a better measure of the work than the one
-in the big table, which counts scenery too. Shortest lists first makes the quickest progress: Sweet Sweet lacks one.
+in the big table, which counts scenery too. Shortest lists first makes the quickest progress.
+*Star there early* lists the missions whose star should be brought out by a boss, a race or something to collect that is not in the engine;
+until it is, the converter puts the star at its place from the start.
+The fights of domes 1 to 4 bring their own cannons, shells and steps, so some of the names listed there (`TripodBoss...`) are only partly missing.
 Kinds that the engine has already, but that `types` in `galaxies.json` does not map yet, are left out (`JetTurtle`, `MarioLauncher`, `AirBubble`, `Teresa...`, `WaterBazooka`, `Syati`).
 
 | Galaxy | Kinds | Names |
 |---|---|---|
-| Gateway | 25 | BlueStarGuidanceCube, CapsuleCage, CelestrialSphere, ChildKuribo, CirclePurpleCoinGroup, DemoRabbit, ExterminationKuriboKeySwitch, FlipPanelReverse, HeavensDoorInsideCage, HeavensDoorInsidePlanetPartsA, KoopaJrNormalShipA, KuriboChief, MessageAreaCylinder, MeteorCannon, MorphItemNeoFoo, PullBackCylinder, PurpleCoinStarter, PurpleRailCoin, RailCoin, RunawayRabbit, RunawayRabbitCollect, RunawayTico, SpinGuidanceCube, Steam, TicoBaby |
-| Loopdeeloop | 12 | FishGroupA, FishGroupB, FishGroupC, Flag, MessageAreaCylinder, OceanRing, OceanRingAndFlag, PenguinCoach, RaceRail, RailCoin, SeaGullGroup, SurfRay |
-| Bowser Jr.'s Robot Reactor | 17 | CoinReplica, DemoKoopaJrShip, MercatorCube, StarPieceFollowGroup, TripodBoss, TripodBossBaseJointPosition, TripodBossBottomKillerCannon, TripodBossCore, TripodBossEyeLight, TripodBossEyeLightBloom, TripodBossGuardWall, TripodBossKillerGenerater, TripodBossKinokoOneUp, TripodBossStepPoint, TripodBossStepStartArea, TripodBossUnderKillerCannon, TripodBossUpperKillerCannon |
+| Gateway | 13 | BlueStarGuidanceCube, CelestrialSphere, ChildKuribo, DemoRabbit, HeavensDoorInsidePlanetPartsA, KoopaJrNormalShipA, MessageAreaCylinder, MorphItemNeoFoo, PullBackCylinder, PurpleCoinStarter, SpinGuidanceCube, Steam, TicoBaby |
+| Loopdeeloop | 10 | FishGroupA, FishGroupB, FishGroupC, Flag, MessageAreaCylinder, OceanRing, OceanRingAndFlag, PenguinCoach, RaceRail, SeaGullGroup |
+| Bowser Jr.'s Robot Reactor | 16 | CoinReplica, DemoKoopaJrShip, MercatorCube, StarPieceFollowGroup, TripodBossBaseJointPosition, TripodBossBottomKillerCannon, TripodBossCore, TripodBossEyeLight, TripodBossEyeLightBloom, TripodBossGuardWall, TripodBossKillerGenerater, TripodBossKinokoOneUp, TripodBossStepPoint, TripodBossStepStartArea, TripodBossUnderKillerCannon, TripodBossUpperKillerCannon |
 | Sweet Sweet | 1 | CircleStrawberry |
-| Space Junk | 43 | BlueStarCupsulePlanet, BlueStarGuidanceCube, BossKameckMoveRail, ChildKameck, ChildKuribo, CoinBox, CollectTico, ExterminationCheckerKuribo, FireBallBeamKameck, FlagKoopaA, FlagKoopaB, IceLayerBreak, IcePlanetLight, JumpSpider, KameckShipLv1, KoopaShipA, KoopaShipB, KoopaShipC, KoopaShipManholeCover, NokonokoLand, PlaneCircularModeCube, PlanetRocket, PurpleRailCoin, RailCoin, ShootingStarArea, SpaceDustL, SpaceSeparatorA, SpaceStickA, SpaceStickB, SpiderAttachPoint, SpiderCoin, SpinGuidanceCube, SpinLeverSwitch, SplashPieceBlock, StarPieceCluster, StarPieceClusterBreak, StarPieceFlow, StarPieceFollowGroup, StrayTico, TombSpider, TreasureBoxCoin, TreasureBoxEmpty, TreasureBoxKinokoLifeUp |
-| Rolling Green | 7 | BallRail, FlagTamakoro, StarPieceMother, TamakoroJumpGuidanceCube, TamakoroMoveGuidanceCube, TamakoroTutorial, TamakoroWithTutorial |
-| Battlerock | 28 | BattleShipElevator, BattleShipExplosionMetal, BattleShipExplosionRock, BegomanBaby, BegomanSpike, BombHeiLauncher, BombLauncher, BossBegoman, BreakableCageRotate, BreakableTrash, CirclePurpleCoinGroup, CoinReplica, CrystalCageMoving, FireBar, HeavensDoorInsideCage, IronCannonLauncherPoint, MessageAreaCylinder, Mogu, PlaneCollisionCube, PlaneModeCube, RailCoin, ReverseGravityRoomPlanet, SearchBeamer, SpaceMine, SpinGuidanceCube, SplashPieceBlock, StarPieceMother, TicoShop |
-| Bowser's Star Reactor | 16 | FireBar, FirePressureRadiate, FlagKoopaCastle, HeavySteeringCube, KoopaBattleMapStair, KoopaBattleMapStairBig, KoopaBattleMapStairTurn, KoopaPowerUpSwitch, KoopaShipA, KoopaShipB, KoopaShipC, KoopaSwitchKeeper, KoopaVs1, LavaSparksS, PlaneCollisionCube, PlaneModeCube |
-| Sling Pod | 5 | FireBar, IronCannonLauncherPoint, SpaceMine, StarPieceFlow, StarPieceMother |
-| Bubble Breeze | 8 | BigBubbleCameraBox, BigBubbleGenerator, BigBubbleMoveLimitterPlane, BigFan, HipDropTimerSwitch, SpaceMine, StarPieceMother, UFOKinokoLandingBlackSmoke |
-| Ghostly | 39 | BasaBasa, BlueStarCupsulePlanet, BombTeresa, ClipAreaSphere, ClipFieldSwitch, DarknessRoomDoorA, EffectTeresa, FallOutFieldDraw, FlagRaceA, IceLayerBreak, IcicleRockLight, JumpSpider, Kabokuri, KeySwitch, MorphItemNeoTeresa, PhantomHolePlanet, PhantomTorch, PlanetRocket, Polta, RaceRail, RailCoin, ShootingStarArea, SpaceDustL, SpaceMine, SpinLeverSwitch, SplashCoinBlock, StarPieceFlow, StarPieceMother, StringSpider, TeresaMansionDoorA, TeresaMansionDoorB, TeresaMansionEntranceDoor, TeresaRacePartsB, TeresaRacePartsBallA, TeresaRaceSpaceStickA, TeresaRaceSpaceStickB, TeresaRacer, TicoShop, TrampleStar |
-| Bowser Jr.'s Airship Armada | 20 | ChildKameck, CoinReplica, FireBallBeamKameck, FlagKoopaA, FlagKoopaB, IronCannonLauncherPoint, KoopaJrKillerShipA, KoopaJrNormalShipA, KoopaJrShip, KoopaJrSmallShipA, KoopaShipD, KoopaShipManholeCover, NokonokoLand, RailCoin, SearchBeamer, SpaceMine, SpinLeverSwitch, SplashPieceBlock, StringSpider, TicoShop |
-| Drip Drop | 14 | Balloonfish, ChildSkeletalFishBaby, ExterminationSkeletalFishBaby, FishGroupA, FishGroupB, FishGroupC, FishGroupD, OceanSphere, PenguinMaster, SubmarineVolcano, TreasureBoxCrackedEmpty, TreasureBoxCrackedKinokoLifeUp, TreasureBoxCrackedKinokoOneUp, Unizo |
-| Dusty Dune | 38 | AreaMoveSphere, AudioEffectCylinder, BombBird, CollectTico, DesertLandDownSwitch, DesertLandUpSwitch, DesertMovingLand, DesertMovingLandSmall, DharmaSambo, ExtraWallCheckArea, EyeBeamer, Kanina, KaninaRed, Karon, MercatorCube, NokonokoLand, PhantomBonfire, PlaneCollisionCube, PlaneModeCube, RailCoin, SamboHead, SandBreezeL, SandBreezeS, SandCapsulePressGround, SandUpDownKGBaseEffect, SandUpDownTowerTopEffect, SandUpDownTriRock, SpinGuidanceCube, SplashPieceBlock, StrayTico, SunakazeKun, TreasureBoxBlueChip, TreasureBoxYellowChip, TwisterSan, TwisterSanSlim, UFOSandObstacleAEffect, UFOSandObstacleBEffect, UFOSandObstacleCEffect |
-| Bowser's Dark Matter Plant | 15 | ClipAreaBottomBox, ClipFieldSwitch, DarkMatterCube, DarkMatterCylinder, FallOutFieldDraw, FlagKoopaCastle, Karon, KoopaBattleMapStairTurnAppear, KoopaPowerUpSwitch, KoopaVs2, LavaSparksS, PlaneCollisionCube, PlaneModeCube, RailCoin, ShootingStarArea |
-| Honeyclimb | 4 | ExtraWallCheckArea, MeteorStrike, RailCoin, StarPieceMother |
-| Bigmouth | 23 | CircleShell, FishGroupA, FishGroupC, FishGroupD, FishGroupE, FishGroupF, ForbidJumpCube, GoldenTurtle, Jellyfish, JellyfishElectric, Kanina, KaninaRed, NokonokoLand, OceanSphere, PenguinMaster, SkeletalFishBaby, TeresaWater, TreasureBoxGoldEmpty, WaterCube, WaterDropBottom, WaterDropTop, WaterPlant, WhirlPoolAccelerator |
-| Gold Leaf | 25 | BigBubbleCameraCylinder, BigBubbleGenerator, BigBubbleMoveLimitterCylinder, BirdLouseS, BumpAppearPlanet, CircleShell, DeadLeaves, DesertLandUpSwitch, FallRedLeaf, FallsCube, ForbidTriangleJumpCube, ForestWaterfallL, ForestWaterfallS, GhostPlayer, HipDropGuidanceCube, MagicBell, Poihana, Pompon2Plant, Pompon4Plant, PowerStarAppearPoint, RailCoin, RainCloud, SplashPieceBlock, StarPieceFollowGroup, TrickRabbitFreeRun |
-| Sea Slide | 32 | CircleShell, CollectTico, DashRing, FireworksA, FishGroupA, FishGroupB, FishGroupC, FishGroupD, Flag, GhostPlayer, Kanina, KaninaRed, NokonokoLand, OceanRing, PenguinMaster, PenguinRacer, PenguinRacerLeader, RaceRail, RailCoin, RainCloud, SeaGullGroup, Snakehead, SnakeheadSmall, SpinGuidanceCube, StrayTico, StringSpider, SubmarineSteam, TreasureBoxEmpty, Unizo, WaterPlant, WaterRoad, WhirlPoolAccelerator |
-| Toy Time | 29 | BasaBasa, ChoConveyorPlanetB, ChooChooTrain, CircleStrawberry, ClockworkHandle, CollectTico, ElectricBazooka, FireBallBeamKameck, FireBar, FirePressure, FirePressureRadiate, IceMeramera, MechaKoopaPartsArmLeft, MechaKoopaPartsArmRight, MechaKoopaPartsCaterpillar, MechaKoopaPartsRollerA, MechanicKoopaMini, MiniMechaKoopaPartsFan, MorphItemNeoHopper, OnimasuPivot, PhantomBonfire, RailCoin, RingBeamer, SearchBeamer, SnowS, SplashPieceBlock, StarPieceFlow, StarPieceMother, StrayTico |
-| Bowser Jr.'s Lava Reactor | 6 | CoinReplica, DemoKoopaJrShip, FireBubble, HazeCube, LavaSparksS, MeteorStrike |
-| Bonefin | 10 | BirdLouseL, BirdLouseS, ChildSkeletalFishBaby, ForbidTriangleJumpCube, OceanSphere, SkeletalFishBoss, SkeletalFishBossRail, SubmarineSteam, SubmarineVolcano, TreasureBoxKinokoOneUp |
-| Sand Spiral | 7 | BasaBasa, EnvColorCube, FireBallBeamKameck, MorphItemNeoTeresa, SandBreezeS, SpaceDustL, SpaceMine |
-| Dreadnought | 36 | BeamGoRoundPlanet, BegomanLauncher, BegomanSpike, BegomanSpring, BegomanSpringHide, BombHei, BombHeiLauncher, BombLauncher, BossBegoman, BreakableTrash, EyeBeamer, ForbidWaterSearchCube, HeavensDoorInsideCage, IronCannonLauncher, IronCannonLauncherPoint, MechanicKoopaMini, MercatorCube, Mogu, NokonokoLand, NutShipFleetBridge, OceanSphere, PlaneCollisionCube, PlaneModeCube, QuarterRollGravityRoomArrow, RailCoin, RingBeamer, SpaceMine, SpaceShipStep, SplashPieceBlock, SpringJetWater, StarPieceFollowGroup, TicoShop, TreasureBoxCoin, TreasureBoxEmpty, TreasureBoxKinokoOneUp, UFONormalB |
+| Space Junk (star there early: 1 2 3 4 6) | 40 | BlueStarCupsulePlanet, BlueStarGuidanceCube, BossKameckMoveRail, ChildKameck, ChildKuribo, CoinBox, CollectTico, ExterminationCheckerKuribo, FireBallBeamKameck, FlagKoopaA, FlagKoopaB, IceLayerBreak, IcePlanetLight, JumpSpider, KameckShipLv1, KoopaShipA, KoopaShipB, KoopaShipC, KoopaShipManholeCover, PlaneCircularModeCube, PlanetRocket, ShootingStarArea, SpaceDustL, SpaceSeparatorA, SpaceStickA, SpaceStickB, SpiderAttachPoint, SpiderCoin, SpinGuidanceCube, SpinLeverSwitch, SplashPieceBlock, StarPieceCluster, StarPieceClusterBreak, StarPieceFlow, StarPieceFollowGroup, StrayTico, TombSpider, TreasureBoxCoin, TreasureBoxEmpty, TreasureBoxKinokoLifeUp |
+| Rolling Green (star there early: 1) | 5 | FlagTamakoro, StarPieceMother, TamakoroJumpGuidanceCube, TamakoroMoveGuidanceCube, TamakoroTutorial |
+| Battlerock (star there early: 1 3 4 6 7) | 23 | BattleShipElevator, BattleShipExplosionMetal, BattleShipExplosionRock, BegomanBaby, BegomanSpike, BombHeiLauncher, BombLauncher, BossBegoman, BreakableCageRotate, BreakableTrash, CoinReplica, CrystalCageMoving, IronCannonLauncherPoint, MessageAreaCylinder, Mogu, PlaneCollisionCube, PlaneModeCube, ReverseGravityRoomPlanet, SearchBeamer, SpinGuidanceCube, SplashPieceBlock, StarPieceMother, TicoShop |
+| Bowser's Star Reactor | 13 | FlagKoopaCastle, HeavySteeringCube, KoopaBattleMapStair, KoopaBattleMapStairBig, KoopaBattleMapStairTurn, KoopaPowerUpSwitch, KoopaShipA, KoopaShipB, KoopaShipC, KoopaSwitchKeeper, LavaSparksS, PlaneCollisionCube, PlaneModeCube |
+| Sling Pod | 3 | IronCannonLauncherPoint, StarPieceFlow, StarPieceMother |
+| Bubble Breeze | 6 | BigBubbleCameraBox, BigBubbleMoveLimitterPlane, BigFan, HipDropTimerSwitch, StarPieceMother, UFOKinokoLandingBlackSmoke |
+| Ghostly (star there early: 1 2 3 4) | 37 | BasaBasa, BlueStarCupsulePlanet, BombTeresa, ClipAreaSphere, ClipFieldSwitch, DarknessRoomDoorA, EffectTeresa, FallOutFieldDraw, FlagRaceA, IceLayerBreak, IcicleRockLight, JumpSpider, Kabokuri, KeySwitch, MorphItemNeoTeresa, PhantomHolePlanet, PhantomTorch, PlanetRocket, Polta, RaceRail, ShootingStarArea, SpaceDustL, SpinLeverSwitch, SplashCoinBlock, StarPieceFlow, StarPieceMother, StringSpider, TeresaMansionDoorA, TeresaMansionDoorB, TeresaMansionEntranceDoor, TeresaRacePartsB, TeresaRacePartsBallA, TeresaRaceSpaceStickA, TeresaRaceSpaceStickB, TeresaRacer, TicoShop, TrampleStar |
+| Bowser Jr.'s Airship Armada | 13 | ChildKameck, CoinReplica, FireBallBeamKameck, FlagKoopaA, FlagKoopaB, IronCannonLauncherPoint, KoopaJrKillerShipA, KoopaJrSmallShipA, SearchBeamer, SpinLeverSwitch, SplashPieceBlock, StringSpider, TicoShop |
+| Drip Drop (star there early: 1) | 14 | Balloonfish, ChildSkeletalFishBaby, ExterminationSkeletalFishBaby, FishGroupA, FishGroupB, FishGroupC, FishGroupD, OceanSphere, PenguinMaster, SubmarineVolcano, TreasureBoxCrackedEmpty, TreasureBoxCrackedKinokoLifeUp, TreasureBoxCrackedKinokoOneUp, Unizo |
+| Dusty Dune (star there early: 6 7) | 36 | AreaMoveSphere, AudioEffectCylinder, BombBird, CollectTico, DesertLandDownSwitch, DesertLandUpSwitch, DesertMovingLand, DesertMovingLandSmall, DharmaSambo, ExtraWallCheckArea, EyeBeamer, Kanina, KaninaRed, Karon, MercatorCube, PhantomBonfire, PlaneCollisionCube, PlaneModeCube, SamboHead, SandBreezeL, SandBreezeS, SandCapsulePressGround, SandUpDownKGBaseEffect, SandUpDownTowerTopEffect, SandUpDownTriRock, SpinGuidanceCube, SplashPieceBlock, StrayTico, SunakazeKun, TreasureBoxBlueChip, TreasureBoxYellowChip, TwisterSan, TwisterSanSlim, UFOSandObstacleAEffect, UFOSandObstacleBEffect, UFOSandObstacleCEffect |
+| Bowser's Dark Matter Plant | 13 | ClipAreaBottomBox, ClipFieldSwitch, DarkMatterCube, DarkMatterCylinder, FallOutFieldDraw, FlagKoopaCastle, Karon, KoopaBattleMapStairTurnAppear, KoopaPowerUpSwitch, LavaSparksS, PlaneCollisionCube, PlaneModeCube, ShootingStarArea |
+| Honeyclimb | 2 | ExtraWallCheckArea, StarPieceMother |
+| Bigmouth (star there early: 1) | 22 | CircleShell, FishGroupA, FishGroupC, FishGroupD, FishGroupE, FishGroupF, ForbidJumpCube, GoldenTurtle, Jellyfish, JellyfishElectric, Kanina, KaninaRed, OceanSphere, PenguinMaster, SkeletalFishBaby, TeresaWater, TreasureBoxGoldEmpty, WaterCube, WaterDropBottom, WaterDropTop, WaterPlant, WhirlPoolAccelerator |
+| Gold Leaf (star there early: 1 3) | 23 | BigBubbleCameraCylinder, BigBubbleMoveLimitterCylinder, BirdLouseS, BumpAppearPlanet, CircleShell, DeadLeaves, DesertLandUpSwitch, FallRedLeaf, FallsCube, ForbidTriangleJumpCube, ForestWaterfallL, ForestWaterfallS, GhostPlayer, HipDropGuidanceCube, MagicBell, Poihana, Pompon2Plant, Pompon4Plant, PowerStarAppearPoint, RainCloud, SplashPieceBlock, StarPieceFollowGroup, TrickRabbitFreeRun |
+| Sea Slide (star there early: 1 2 3) | 30 | CircleShell, CollectTico, DashRing, FireworksA, FishGroupA, FishGroupB, FishGroupC, FishGroupD, Flag, GhostPlayer, Kanina, KaninaRed, OceanRing, PenguinMaster, PenguinRacer, PenguinRacerLeader, RaceRail, RainCloud, SeaGullGroup, Snakehead, SnakeheadSmall, SpinGuidanceCube, StrayTico, StringSpider, SubmarineSteam, TreasureBoxEmpty, Unizo, WaterPlant, WaterRoad, WhirlPoolAccelerator |
+| Toy Time (star there early: 1 2 3) | 26 | BasaBasa, ChoConveyorPlanetB, ChooChooTrain, CircleStrawberry, ClockworkHandle, CollectTico, ElectricBazooka, FireBallBeamKameck, FirePressure, IceMeramera, MechaKoopaPartsArmLeft, MechaKoopaPartsArmRight, MechaKoopaPartsCaterpillar, MechaKoopaPartsRollerA, MechanicKoopaMini, MiniMechaKoopaPartsFan, MorphItemNeoHopper, OnimasuPivot, PhantomBonfire, RingBeamer, SearchBeamer, SnowS, SplashPieceBlock, StarPieceFlow, StarPieceMother, StrayTico |
+| Bowser Jr.'s Lava Reactor | 5 | CoinReplica, DemoKoopaJrShip, FireBubble, HazeCube, LavaSparksS |
+| Bonefin (star there early: 1) | 10 | BirdLouseL, BirdLouseS, ChildSkeletalFishBaby, ForbidTriangleJumpCube, OceanSphere, SkeletalFishBoss, SkeletalFishBossRail, SubmarineSteam, SubmarineVolcano, TreasureBoxKinokoOneUp |
+| Sand Spiral | 6 | BasaBasa, EnvColorCube, FireBallBeamKameck, MorphItemNeoTeresa, SandBreezeS, SpaceDustL |
+| Dreadnought (star there early: 3 4 6) | 32 | BeamGoRoundPlanet, BegomanLauncher, BegomanSpike, BegomanSpring, BegomanSpringHide, BombHei, BombHeiLauncher, BombLauncher, BossBegoman, BreakableTrash, EyeBeamer, ForbidWaterSearchCube, IronCannonLauncher, IronCannonLauncherPoint, MechanicKoopaMini, MercatorCube, Mogu, NutShipFleetBridge, OceanSphere, PlaneCollisionCube, PlaneModeCube, QuarterRollGravityRoomArrow, RingBeamer, SpaceShipStep, SplashPieceBlock, SpringJetWater, StarPieceFollowGroup, TicoShop, TreasureBoxCoin, TreasureBoxEmpty, TreasureBoxKinokoOneUp, UFONormalB |
 | Matter Splatter | 7 | ClipAreaDropLaser, ClipAreaSphere, ClipFieldSwitch, FallOutFieldDraw, FireBallBeamKameck, MorphItemNeoHopper, PlaneModeCube |
-| Melty Molten | 43 | AudioEffectCylinder, BloomSphere, CollectTico, DinoPackunVs2, FallingSmallRock, FireBar, FireBubble, FlagTamakoro, ForbidTriangleJumpCube, HazeCube, LavaBreakBridge, LavaBreakColumn, LavaBreakRockA, LavaBreakRockB, LavaBreakRockC, LavaBreakRockD, LavaFallDownColumnA, LavaFallDownColumnB, LavaGeyser, LavaHomeVolcanoFallingRock, LavaHomeVolcanoFlow, LavaObstacleRockHomeA, LavaObstacleRockHomeB, LavaObstacleRockShell, LavaProminenceWithoutShadow, LavaSpaceStickA, LavaSpaceStickB, LavaSparksS, Meramera, MeteorStrike, MeteorStrikeEnvironment, PlaneCollisionCube, PlaneModeCube, PowerStarAppearPoint, QuakeEffectAreaCube, RailCoin, SmokeEffectColorAreaCube, StarPieceFlow, StarPieceFollowGroup, StrayTico, TamakoroTutorial, TamakoroWithTutorial, TicoShop |
-| Boo's Boneyard | 11 | Banekiti, BigFanNoLeg, FlagRaceA, MorphItemNeoTeresa, PlaneModeCube, RaceRail, RailCoin, StarPieceFlow, TeresaRacePartsBallA, TeresaRaceSpaceStickA, TeresaRacer |
-| Snow Cap | 9 | SnowBlockA, SnowCapsulePlanet, SnowFloor, SnowMan, SnowS, SnowplowSwitch, TreasureBoxEmpty, TrickRabbitFreeRunChild, TrickRabbitFreeRunCollect |
-| Bowser's Galaxy Reactor | 25 | AssemblyBlockPartsIceB, AssemblyBlockPartsIceC, AssemblyBlockPartsIceD, AssemblyBlockPartsIceE, AssemblyBlockPartsTimerA, FireBar, FlagKoopaCastle, HazeCube, Karon, KoopaBattleMapStair, KoopaBattleMapStairBig, KoopaPowerUpSwitch, KoopaRestarterVs3, KoopaSwitchKeeper, KoopaViewSwitchKeeper, KoopaVs3, LavaBreakRockD, LavaGeyser, LavaSparksS, MagnumKiller, OceanSphere, PlaneModeCube, SnowS, SpaceStickB, TwisterSanSlim |
-| Rolling Gizmo | 8 | BallRail, BombHeiLauncher, FlagTamakoro, RailCoin, SphereRailDash, StarPieceMother, TamakoroTutorial, TamakoroWithTutorial |
-| Loopdeeswoop | 9 | FireworksA, FishGroupA, FishGroupB, FishGroupC, OceanRingAndFlag, PenguinCoach, RaceRail, SeaGullGroup, SurfRay |
-| Bubble Blast | 6 | BigBubbleCameraBox, BigBubbleGenerator, BigBubbleMoveLimitterPlane, FirePressureRadiate, SpaceMine, StarPieceFollowGroup |
+| Melty Molten (star there early: 2 3 6) | 38 | AudioEffectCylinder, BloomSphere, CollectTico, DinoPackunVs2, FallingSmallRock, FireBubble, FlagTamakoro, ForbidTriangleJumpCube, HazeCube, LavaBreakBridge, LavaBreakColumn, LavaBreakRockA, LavaBreakRockB, LavaBreakRockC, LavaBreakRockD, LavaFallDownColumnA, LavaFallDownColumnB, LavaHomeVolcanoFallingRock, LavaHomeVolcanoFlow, LavaObstacleRockHomeA, LavaObstacleRockHomeB, LavaObstacleRockShell, LavaProminenceWithoutShadow, LavaSpaceStickA, LavaSpaceStickB, LavaSparksS, Meramera, MeteorStrikeEnvironment, PlaneCollisionCube, PlaneModeCube, PowerStarAppearPoint, QuakeEffectAreaCube, SmokeEffectColorAreaCube, StarPieceFlow, StarPieceFollowGroup, StrayTico, TamakoroTutorial, TicoShop |
+| Boo's Boneyard (star there early: 1) | 10 | Banekiti, BigFanNoLeg, FlagRaceA, MorphItemNeoTeresa, PlaneModeCube, RaceRail, StarPieceFlow, TeresaRacePartsBallA, TeresaRaceSpaceStickA, TeresaRacer |
+| Snow Cap (star there early: 1) | 9 | SnowBlockA, SnowCapsulePlanet, SnowFloor, SnowMan, SnowS, SnowplowSwitch, TreasureBoxEmpty, TrickRabbitFreeRunChild, TrickRabbitFreeRunCollect |
+| Bowser's Galaxy Reactor (star there early: 1) | 23 | AssemblyBlockPartsIceB, AssemblyBlockPartsIceC, AssemblyBlockPartsIceD, AssemblyBlockPartsIceE, AssemblyBlockPartsTimerA, FlagKoopaCastle, HazeCube, Karon, KoopaBattleMapStair, KoopaBattleMapStairBig, KoopaPowerUpSwitch, KoopaRestarterVs3, KoopaSwitchKeeper, KoopaViewSwitchKeeper, KoopaVs3, LavaBreakRockD, LavaSparksS, MagnumKiller, OceanSphere, PlaneModeCube, SnowS, SpaceStickB, TwisterSanSlim |
+| Rolling Gizmo (star there early: 1) | 4 | BombHeiLauncher, FlagTamakoro, StarPieceMother, TamakoroTutorial |
+| Loopdeeswoop | 8 | FireworksA, FishGroupA, FishGroupB, FishGroupC, OceanRingAndFlag, PenguinCoach, RaceRail, SeaGullGroup |
+| Bubble Blast | 3 | BigBubbleCameraBox, BigBubbleMoveLimitterPlane, StarPieceFollowGroup |
 | Grand Finale | 11 | CirclePurpleCoinGroup, FlagPeachCastleA, FlagPeachCastleB, FlagPeachCastleC, KinopioAstro, PenguinCoach, PenguinMaster, PenguinRacer, PenguinRacerLeader, PhantomBonfire, PurpleRailCoin |
 
 ## Test options

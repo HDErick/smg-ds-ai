@@ -109,7 +109,8 @@ static void stage_load_model(const StageHeader* header){
     static const struct { const void* figure; const char* name; int type; } models[] = {
         {figure_rosetta, "rosetta", OBJ_ROSETTA}, {figure_dinopackun, "dinopackun", OBJ_DINOPACKUN}, {figure_otaking, "otaking", OBJ_OTAKING},
         {figure_stinkbugparent, "stinkbugparent", OBJ_STINKBUGPARENT}, {figure_bossstinkbug, "bossstinkbug", OBJ_BOSSSTINKBUG},
-        {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_bosskameck, "bosskameck", OBJ_BOSSKAMECK2}};
+        {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_bosskameck, "bosskameck", OBJ_BOSSKAMECK2},
+        {figure_bowser, "bowser", OBJ_BOWSER}, {figure_bowserjr, "bowserjr", OBJ_BOWSERJR}};
     const StageObject* objects = (const StageObject*)((const uint8_t*)header + header->objects);
     for(unsigned k = 0; k < sizeof models / sizeof *models; k++)
         for(uint32_t i = 0; i < header->object_count; i++)

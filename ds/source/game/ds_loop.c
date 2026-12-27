@@ -1,4 +1,8 @@
 // Main loop of the DS version, in place of main in game.c, and what the lower screen shows.
+// What the report shows: a point and a number
+#ifndef TEST_WATCH
+#define TEST_WATCH &g_game.player.figure.position.x, g_game.player.action
+#endif
 #ifdef AUTOTEST
 // Scripted input for unattended checks: {frame, keys held from then on}
 static const struct { uint16_t frame, keys; } autotest_script[] = {AUTOTEST};
@@ -94,7 +98,7 @@ static void panel_update(const char* report){
     panel_background();
     const char* name = debug_stage_names[shown_stage];
     debug_text((uint16_t*)g_soft_frame, 12, 7, name ? name : "", white, 236);
-    const char* title = mission > 0 && mission <= 6 ? debug_mission_names[shown_stage][mission - 1] : NULL;
+    const char* title = mission > 0 && mission <= 7 ? debug_mission_names[shown_stage][mission - 1] : NULL;
     if(title) debug_text((uint16_t*)g_soft_frame, 12, 21, title, blue, 236);
 #ifdef STATS
 #ifdef BOSS_BOT
@@ -219,6 +223,9 @@ int main(void){
         ds_step("game logic");
         uint32_t t0 = ds_ticks();
         KeyState keys = *(KeyState*)&g_keys;
+#ifdef TEST_KEYS
+        TEST_KEYS;                        // test aid: changes what the pad says
+#endif
 #ifdef SAMPLE
         void ds_sample(bool on);
 #ifndef SAMPLE_DRAW                       // the profiler looks at the drawing instead of the game logic
@@ -246,6 +253,18 @@ int main(void){
             mario_reset(V3(o->position[0], o->position[1], o->position[2]), v3_from_i16(o->up), v3_from_i16(o->front));
             camera_snap_behind(&g_game.camera, &g_game.player);
             camera_galaxy_snap();
+        }
+#endif
+#ifdef TOUR
+        {   // test aid: {first stage, count, mission, frames each}: levels in turn, long enough to look at
+            static const int tour[] = {TOUR};
+            int n = (int)(frame / tour[3]);
+            if(frame % tour[3] == 30){
+                game_load_stage(tour[0] + n % tour[1], 0, tour[2]);
+                scenario_intro_end();
+                g_game.scene = SCENE_PLAY;
+                g_game.stars_total = tour[0] + n % tour[1];
+            }
         }
 #endif
 #ifdef SWEEP
@@ -321,7 +340,7 @@ int main(void){
         if(!g_frame_had_load) ds_stats_slow(t1 - t0, t2 - t1);
 #endif
         g_frame_had_load = false;
-        report = ds_stats(t1 - t0, t2 - t1, t3 - t0, &g_game.player.figure.position.x, g_game.player.action);
+        report = ds_stats(t1 - t0, t2 - t1, t3 - t0, TEST_WATCH);
 #ifdef SAMPLE
         const char* ds_sample_report(void);
         static const char* samples;

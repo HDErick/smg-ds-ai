@@ -26,6 +26,13 @@ static void new_objects_reset(void){
     g_black_holes_vanish = false;
     memset(g_rings, 0, sizeof g_rings);
     g_rolls_ready = false;
+    moving_parts_reset();
+    sling_pod_reset();
+    gate_objects_reset();
+    bowser_reset();
+    bowserjr_reset();
+    megaleg_reset();
+    rides_reset();
     thwomps_reset();
 }
 
@@ -226,7 +233,7 @@ static void timer_coin_block_think(Actor* a){
 }
 
 // --- a figure that belongs to no object of its own --------------------------------------------------------------------------
-#define EXTRAS 24
+#define EXTRAS 40
 static Figure g_extras[EXTRAS] EWRAM_BSS;
 static int g_extras_n;
 static Figure* extra_figure(const uint8_t* model, v3 at, v3 up, v3 front){
@@ -241,6 +248,7 @@ static Figure* extra_figure(const uint8_t* model, v3 at, v3 up, v3 front){
     f->transform_dirty = true;
     return f;
 }
+static bool extra_figure_is(const Figure* f){ return f >= g_extras && f < g_extras + EXTRAS; }
 static void extra_figure_show(Figure* f){
     figure_update_transform(f);
     g_game.figures[g_game.figure_count++] = f;
@@ -765,6 +773,13 @@ static void new_objects_figures(const CameraView* view){
     notes_figures(view);
     beam_robot_figures(view);
     sparks_figures(view);
+    hazards_figures(view);
+    nozzle_figures(view);
+    bowser_figures(view);
+    bowserjr_figures(view);
+    megaleg_figures(view);
+    rides_figures(view);
+    moving_parts_figures(view);
     if(g_game.stage_index == STAGE_FREEZEFLAME) ice_blocks_figures(view);
     if(g_game.stage_index == STAGE_BEACHBOWL){
         rolling_blocks_figures(view);
@@ -773,12 +788,27 @@ static void new_objects_figures(const CameraView* view){
     }
 }
 
+// Poles: only their length follows the scale of the level, not their thickness. Climbing is the engine's own (pole.c)
+static void pole_init(Actor* a, const StageObject* o){
+    int16_t s[3];
+    (void)o;
+    actor_stage_scale(a, s);
+    a->figure.scale = V3(64 * s[0] / 256, 64 * s[2] / 256, 64 * s[1] / 256);      // across, along, up
+    a->state = PO_FREE;
+}
+static fx pole_extent(const Actor* a){
+    int16_t s[3];
+    actor_stage_scale(a, s);
+    return FX(136) * s[1] / 256;
+}
+
 static void new_objects_solid(void){                          // what Mario can stand on or run into
     v3 mario = g_game.player.figure.position;
     if(g_game.scene == SCENE_PLAY){
         rings_tick();
         switch_objects_tick();
     }
+    moving_parts_tick();
     dyncol_clear();
     for(int i = 0; i < g_game.actor_count; i++){
         const Actor* a = &g_game.actors[i];

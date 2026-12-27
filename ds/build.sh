@@ -22,14 +22,18 @@ fi
 export G=${G:-build/galaxies}; LIST=${GALAXIES:-galaxies.json}; LEVELS=$(python3 -B tools/galaxy.py .. --names)
 [ build/reduce -nt tools/reduce.c ] || ${HOSTCC:-cc} -std=c11 -O2 -o build/reduce tools/reduce.c -lm
 newer(){ [ -f $1 ] || return 0; local t=$1; shift; for f; do [ $f -nt $t ] && return 0; done; return 1; }
+JOBS=${JOBS:-$(( ($(nproc) + 1) / 2 ))}      # levels at once: the large ones take 2 GB each while they are read
 for s in $LEVELS --figures; do
+    while [ $(jobs -rp | wc -l) -ge $JOBS ]; do sleep 0.2; done
     if newer $G/$s.done $LIST tools/galaxy.py tools/light.py build/reduce $GBA/galaxy.gba; then
+        rm -f $G/$s.done
         (python3 -B tools/galaxy.py .. $G $s $DISC > $G/$s.txt; [ $s = --figures ] || python3 -B tools/convert.py $GBA/galaxy.gba build/symbols.txt nitrofs/stages build/light $s; touch $G/$s.done) &
-    fi; done; finish
-newer $G/gen/galaxies.s $LIST tools/tables.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
+    fi; done; wait
+for s in $LEVELS --figures; do [ -f $G/$s.done ] || { echo "$s could not be converted:"; tail -3 $G/$s.txt; exit 1; }; done
+newer $G/gen/galaxies.s $LIST tools/tables.py tools/shapes.py tools/bosses.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
 newer $G/gen/comets_gen.h tools/comets.py $GBA/galaxy.gba && python3 -B tools/comets.py .. $G $DISC
 mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and their animations
-for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck"; do
+for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck" "bowser" "bowserjr"; do
     for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
 done
 [ nitrofs/title.s -nt tools/title.py ] && [ nitrofs/title.s -nt $POSES ] || python3 -B tools/title.py .. nitrofs

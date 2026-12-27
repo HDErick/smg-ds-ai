@@ -11,11 +11,12 @@ import figures as F
 import figures_j3d as J
 import mario_figure as MF
 import textures_gx as GX
+import bosses as B
 from common import Dump, read_pak
 
 SCALE = 0.004                 # original units to the game's metres; the game's points are 1/1000 of that
 LINKS = 6                     # animation points per detailed point
-dump = Dump(os.path.join(GBA, "build/orig/files"))
+dump = Dump(os.environ.get("DISC") or os.path.join(GBA, "build/orig/files"))
 
 
 def sub(a, b): return tuple(x - y for x, y in zip(a, b))
@@ -45,6 +46,11 @@ class Mesh:
                 if len({corner[a][0], corner[b][0], corner[c][0]}) == 3: self.faces.append((corner[a], corner[c], corner[b]))
         self.faces = list(dict.fromkeys(self.faces))
         self.normals()
+
+    def add(self, other, at, joints, materials):
+        """Another model as part of this one"""
+        first = len(self.pos); self.pos += [tuple(x + y for x, y in zip(p, at)) for p in other.pos]; self.skin += [{j + joints: w for j, w in s.items()} for s in other.skin]
+        self.faces += [tuple((p + first, m + materials, uv) for p, m, uv in f) for f in other.faces]; self.paint.update({p + first: c for p, c in other.paint.items()}); self.normals()
 
     def normals(self):
         n = [[0.0] * 3 for _ in self.pos]
@@ -539,10 +545,16 @@ def fitted(name):
     left = [p for p in used if best[p][1] > 0.04 * size]
     print("%s: %.1f%% of its size off on average, %d points more than 4%%: bones %s, worst %.1f%%" % (name, 100 * sum(b[1] for b in best.values()) / len(used) / size, len(left),
           sorted({bone(weights(p)) for p in left}), 100 * max(b[1] for b in best.values()) / size))
-    links = [best[p][0] for p in used]
-    data = dump.load(cfg["src"][0]); heads = GX.j3d_texture_headers(data); images = []
+    paint_and_write(name, this, mesh, used, [best[p][0] for p in used], len(rest), [(dump.load(cfg["src"][0]), model.texture_names)])
+
+
+def paint_and_write(name, this, mesh, used, links, sources, files):
+    image_of, looks, number = this["image_of"], this.get("looks", 1), {p: i for i, p in enumerate(used)}
+    images, of = [], {n: (data, GX.j3d_texture_headers(data)[k]) for data, textures in files[::-1] for k, n in enumerate(textures)}
     for n, tw, th in this["pictures"]:
-        w, h, px = GX.bti_levels(data, heads[model.texture_names.index(n)], False)[0]; images.append(shrink(px, w, h, tw, th))
+        w, h, px = GX.bti_levels(*of[n], False)[0]
+        if len(images) in this.get("over", ()): px = bytes(255 if k & 3 == 3 else (v * px[k | 3] + 255 * (255 - px[k | 3])) // 255 for k, v in enumerate(px))      # an iris over white
+        images.append(shrink(px, w, h, tw, th))
         if len(images) - 1 not in this.get("holes", ()): images[-1] = [c or tuple(px[k * 4:k * 4 + 3]) for c, k in zip(images[-1], ((y * h // th) * w + x * w // tw for y in range(th) for x in range(tw)))]
     gain, lift = this.get("light", (1.0, 0))
     images = [[c and tuple(min(255, round(x * gain) + lift) for x in c) for c in im] for im in images]
@@ -550,7 +562,7 @@ def fitted(name):
     texels, words, groups = b"", {-1: 0}, []
     for i, ((n, w, h), im) in enumerate(zip(this["pictures"], images)):
         words[i] = len(texels) >> 3 | (w.bit_length() - 4) << 20 | (h.bit_length() - 4) << 23 | 4 << 26 | (1 << 29 if i in this.get("holes", ()) else 0)
-        head = heads[model.texture_names.index(n)]
+        data, head = of[n]
         for k in (0, 1):
             u = [c[2][k] for f in mesh.faces for c in f if image_of[c[1]] == i]
             if u and (min(u) < -0.02 or max(u) > 1.02) and data[head + 6 + k]: words[i] |= (1 << 16 | (1 << 18 if data[head + 6 + k] == 2 else 0)) << k
@@ -566,9 +578,28 @@ def fitted(name):
     for i, look in sorted({(image_of[f[0][1]], only.get(f[0][1], -1)) for f in mesh.faces}):
         groups.append(([words[i] if look in (-1, k) else HIDE for k in range(looks)],
                        strips([tuple(corner(c) for c in f) for f in mesh.faces if (image_of[f[0][1]], only.get(f[0][1], -1)) == (i, look)])))
-    if len(used) > 480 or len(rest) > 256: sys.exit("%s: too many points" % name)
+    if len(used) > 480 or sources > 256: sys.exit("%s: too many points" % name)
     blob = b"".join(struct.pack("<%dI" % LINKS, *((w & 0xFFFF) << 16 | i * 8 for i, w in l)) for l in links)
-    write(name, [None] * len(used), blob, len(rest), groups, texels, struct.pack("<256H", *([0] + [rgb15([x / 255 for x in c]) for c in palette] + [0] * (255 - len(palette)))), looks)
+    write(name, [None] * len(used), blob, sources, groups, texels, struct.pack("<256H", *([0] + [rgb15([x / 255 for x in c]) for c in palette] + [0] * (255 - len(palette)))), looks)
+
+
+# --- the bosses that only the DS version has (bosses.py) ---------------------------------------------------------------
+def animated(name):
+    this = dict(B.BOSSES[name]); skeleton = B.Skeleton(dump, this["model"], this.get("rider")); mesh = skeleton.mesh(sys.modules[__name__]); mesh.faces = [f for f in mesh.faces if f[0][1] not in this.get("leave", ())]; first = len(mesh.faces)
+    even = this.get("even", {})                             # the picture laid on by place, over so many units: no seams, so fewer triangles do
+    mesh.faces = [tuple((p, m, (round((mesh.pos[p][0] * 0.6 + mesh.pos[p][2]) / even[m], 4), round(-mesh.pos[p][1] / even[m], 4)) if m in even else uv) for p, m, uv in f) for f in mesh.faces]
+    if "crumbs" in this: mesh.faces = B.without_crumbs(mesh.faces, mesh.pos, *this["crumbs"])
+    names = [n for n, _, _ in this["pictures"]]; this["image_of"] = {m: names.index(skeleton.picture(m)) for m in {f[0][1] for f in mesh.faces}}
+    mesh.simplify(this["target"], 60.0, this["importance"]); used = sorted({c[0] for f in mesh.faces for c in f}); per = {}
+    for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
+    print("%s: %d of %d triangles, %d points; per material %s" % (name, len(mesh.faces), first, len(used), sorted(per.items())))
+    folder = os.path.join(os.environ.get("G", "build/galaxies"), "figures", "assets", "figures", name)
+    with open(os.path.join(folder, "poses.json")) as f: made = json.load(f)
+    load = lambda n: [tuple(map(float, l.split()[1:4])) for l in open(os.path.join(folder, n + ".obj")) if l.startswith("v ")]
+    poses = made["poses"][::max(1, len(made["poses"]) // 90)]; small = lambda p: tuple(x * SCALE for x in p)
+    targets = [[small(B.placed(pose, mesh.skin[p], mesh.pos[p])) for p in used] for pose in (skeleton.pose(clip, frame) for _, clip, frame in poses)]
+    rest = load(name); links, _ = fit(name, targets, [load(n) for n, _, _ in poses], rest, [small(mesh.pos[p]) for p in used], made["bones"], [max((w, j) for j, w in mesh.skin[p].items())[1] for p in used])
+    paint_and_write(name, this, mesh, used, links, len(rest), skeleton.pictures())
 
 
 # --- the pipe: shaded by its own shape instead of the console's reflection picture ------------------------------------
@@ -618,8 +649,8 @@ def core():
     with open(os.path.join(OUT, "core.bin"), "wb") as f: f.write(looks + texels)
 
 
-WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe", "core"] + list(FITTED)
+WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe", "core"] + list(FITTED) + list(B.BOSSES)
 os.makedirs(OUT, exist_ok=True)
 if __name__ == "__main__":
     for w in WHAT:
-        t = time.time(); {"pipe": pipe, "core": core, **{n: lambda n=n: fitted(n) for n in FITTED}}.get(w, lambda: character(w))(); print("%s took %d s" % (w, time.time() - t))
+        t = time.time(); {"pipe": pipe, "core": core, **{n: lambda n=n: fitted(n) for n in FITTED}, **{n: lambda n=n: animated(n) for n in B.BOSSES}}.get(w, lambda: character(w))(); print("%s took %d s" % (w, time.time() - t))

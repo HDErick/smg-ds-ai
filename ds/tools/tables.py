@@ -1,12 +1,13 @@
 """Lists the levels made by galaxy.py in the game's tables: their data and names, the pictures of those names, the opening
 flights, and the new objects. The GBA build's own tables are copied and get longer.
 usage: tables.py <project folder> <build folder> <symbols of the GBA build> [disc folder]     writes <build folder>/gen/"""
-import os, re, struct, sys
+import json, os, re, struct, sys
 
 ROOT, OUT = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
 import ui_lyt                                                                                # noqa: E402
 from common import Dump                                                                      # noqa: E402
+import shapes                                                                                # noqa: E402
 from galaxy import ORIG, settings                                                            # noqa: E402
 from stages_galaxy import Galaxy                                                             # noqa: E402
 from ui_art import SHAPES, UI, ArtList, index_px, name_plate, only, pieces_loose, pieces_strict, tiles_of, unit_cols   # noqa: E402
@@ -17,7 +18,7 @@ DISC = sys.argv[4] if len(sys.argv) > 4 else os.path.join(ROOT, ORIG)
 MADE, GEN = os.path.join(ROOT, "build", "constructed", "src"), os.path.join(OUT, "gen")
 KINDS = {None: "NORMAL", "": "NORMAL", "Red": "COMET_RED", "Dark": "COMET_DARK", "Ghost": "COMET_GHOST", "Quick": "COMET_QUICK",
          "Purple": "COMET_PURPLE", "Black": "COMET_PURPLE"}
-MOST_MISSIONS = 6                                # GalaxyInfo has room for these
+MOST_MISSIONS = 7                                # GalaxyInfo has room for these
 
 
 def read(path):
@@ -94,6 +95,69 @@ class Pictures:
         t = before(t, "static const %sPiece " % self.prefix, "".join(self.pieces)); return before(t, "static const %sArt " % self.prefix, "".join(self.arts))
 
 
+OFFSETS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 21, 23, 25, 27, 29, 30, 31, 33, 35, 44, 45, 47, 48, 50]      # words of StageHeader
+
+
+def slim(folder, name):
+    """A level without what convert.py has already turned into the DS file: triangles, pictures and their order. Writes <name>.slim.bin"""
+    with open(os.path.join(folder, name + ".bin"), "rb") as f: b = bytearray(f.read())
+    first, end = struct.unpack_from("<I", b, 4 * 8)[0], struct.unpack_from("<I", b, 4 * 21)[0]
+    later = [v for v in (struct.unpack_from("<I", b, 4 * w)[0] for w in OFFSETS if w not in (8, 9, 10, 11, 12, 13, 14, 15, 16, 44, 45)) if v > first]
+    end = min(later) if later else len(b); gone = end - first & ~15             # alignment stays
+
+    def move(at):
+        v = struct.unpack_from("<I", b, at)[0]
+        if v >= first: struct.pack_into("<I", b, at, v - gone if v >= end else 0)
+    count, gravities = struct.unpack_from("<2I", b, 4 * 18)
+    for i in range(count):
+        if b[gravities + 80 * i] == 8: move(gravities + 80 * i + 44)            # GRAV_WIRE: where its points are
+    for w in (47, 48):
+        grid = struct.unpack_from("<I", b, 4 * w)[0]
+        if grid: move(grid + 20); move(grid + 24)
+    for w in OFFSETS: move(4 * w)
+    for w in (1, 2, 3, 4, 5, 6): struct.pack_into("<I", b, 4 * w, 0)
+    with open(os.path.join(folder, name + ".slim.bin"), "wb") as f: f.write(b[:first] + b[first + gone:])
+
+
+def facing(t):
+    """The direction a triangle faces, 16384 long, the way movers.c works it out"""
+    e, f = [t[k + 3] - t[k] for k in range(3)], [t[k + 6] - t[k] for k in range(3)]
+    n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]; long = sum(x * x for x in n) ** 0.5
+    return [round(x * 16384 / long) for x in n] if long else [0, 16384, 0]
+
+
+def moving_parts(names, first_stage):
+    """The platforms of all new levels as C tables, from what galaxy.py found"""
+    out = ["typedef struct { const uint8_t* figure; uint16_t first, count, attribute; int16_t reach, lo[3], hi[3]; uint8_t size; } PartShape;",
+           "typedef struct { int32_t pos[3]; int16_t up[3], front[3], shape, rail, turn, angle, stop, appear, start; uint8_t axis, again, wait, missions; } MovingPart;"]
+    solid, shapes, places, firsts = [], [], [], [0]
+    for name in names:
+        with open(os.path.join(OUT, name, "movers.json")) as f: found = json.load(f)
+        for p in found["places"]:
+            row = "    { { %d, %d, %d }, { %d, %d, %d }, { %d, %d, %d }, " % (*p["pos"], *p["up"], *p["front"])
+            places.append(row + ", ".join(str(v) for v in (p["shape"] + len(shapes), p["rail"], p["turn"], p["angle"], p["stop"], p["appear"], p["start"], p["axis"], p["again"], p["wait"], p["missions"])) + " },")
+        for w in found["shapes"]:
+            shapes.append("    { %s, %d, %d, %d, %d, { %d, %d, %d }, { %d, %d, %d }, %d }," % ("figure_" + w["figure"] if w["figure"] else "0", len(solid), len(w["solid"]), w["attribute"], w["reach"], *(f([t[a + 3 * k] for t in w["solid"] for k in range(3)] or [0]) for f in (min, max) for a in range(3)), w["size"])); solid += w["solid"]
+        firsts.append(len(places))
+        if len(found["shapes"]) > 24: sys.exit("%s has more shapes of moving platforms than PART_SHAPES in moving_parts.c" % name)
+    if len(solid) > 65535: sys.exit("too many solid triangles in the platforms that move")
+    out += ["#define PART_STAGE_FIRST %d" % first_stage, "#define PARTS_MOST %d" % max(b - a for a, b in zip(firsts, firsts[1:])), "static const int16_t part_solid[][9] = {"]
+    out += ["    { %s }," % ", ".join(map(str, t)) for t in solid] + ["};", "static const int16_t part_facing[][3] = {"] + ["    { %d, %d, %d }," % tuple(facing(t)) for t in solid] + ["};", "static const PartShape part_shapes[] = {"] + shapes + ["};", "static const MovingPart moving_parts[] = {"]
+    return "\n".join(out + places + ["};", "static const uint16_t part_first[] = { %s };" % ", ".join(map(str, firsts))]) + "\n"
+
+
+def ride_courses(levels, first_stage):
+    """Our own water courses (shapes.py) for rides.c, in the game's directions: (-x, z, y)"""
+    points, rows = [], []
+    for i, what in enumerate(levels.values()):
+        for own in what.get("own", ()):
+            if own["shape"] not in shapes.COURSES: continue
+            x, y, z = own["at"]; rows.append("    { %d, %d, { %d, %d, %d } }," % (first_stage + i, len(points), -x, z, y))
+            points += ["    { %d, %d, %d }," % (round(-p[0]), round(p[2]), round(p[1])) for p in shapes.course(own["shape"])]
+    return "\n".join(["#define RIDE_POINTS %d" % shapes.COURSE_POINTS, "typedef struct { int16_t stage; uint16_t first; int32_t at[3]; } RideCourse;", "static const RideCourse ride_courses[] = {"] + rows +
+                     ["};", "static const int16_t ride_points[][3] = {"] + points + ["};"]) + "\n"
+
+
 def figure(folder, path, name):
     """A model as the game wants it: with the addresses of its pictures (tools/assets/textures.py does this for the GBA build)"""
     with open(os.path.join(folder, name + ".bin"), "rb") as f: data = f.read()
@@ -113,7 +177,7 @@ def main():
     debug, intro = read(os.path.join(MADE, "ui", "debug_points_gen.h")), read(os.path.join(MADE, "game", "scenario_intro_gen.h"))
     stages = int(macro(main_header, "STAGE_COUNT")); lists = {k: macro(main_header, k).strip("{} ").split(", ") for k in ("STAGE_BLOBS", "STAGE_FAR_BLOBS", "STAGE_ROCK_DROPS", "STAGE_OCCLUDERS")}
     most = {k: int(macro(main_header, k)) for k in ("STAGE_MAX_TRIS", "STAGE_MAX_RANKS", "STAGE_MAX_POINTS", "STAGE_FAR_MAX_POINTS", "STAGE_MAX_OBJECTS", "STAGE_TEXTURE_LIMIT", "STAGE_MAX_LEAVES", "STAGE_MAX_HOME_LEAVES")}
-    lines, blobs, externs, slots = [], [], [], {1: 0, 2: 0}
+    lines, blobs, externs, slots, shared = [], [], [], {1: 0, 2: 0}, []       # shared: levels where missions share a bit
     rows = {k: [] for k in ("galaxies", "missions", "names", "scenarios", "hooks", "levels", "render", "debug", "titles", "intros", "samples")}
     first_sample, intro_n = intro[intro.index("intro_samples[] = {"):].count("\n    {"), int(macro(intro, "INTRO_CAMERA_COUNT"))
 
@@ -124,6 +188,7 @@ def main():
             name = block.split("\n", 1)[0]
             if not name.startswith(wanted): continue
             path = os.path.relpath(folder, os.path.join(OUT, "..")).replace("\\", "/"); externs.append("extern const uint8_t %s[];" % name)
+            if name.startswith("stage_"): slim(folder, name); block = block.replace('/%s.bin"' % name, '/%s.slim.bin"' % name).replace('"%s.bin"' % name, '"%s.slim.bin"' % name)
             blobs.append(figure(folder, path, name) if name.startswith("figure_") else "    .global " + block.replace('.incbin "', '.incbin "%s/' % path).rstrip() + "\n")
         return header
 
@@ -137,7 +202,7 @@ def main():
     hud_name, hud_plate, ss_name, ss_title = hud.fields("HUD_ART_T_HONEYHIVE_NAME"), hud.fields("HUD_ART_T_HONEYHIVE_PLATE"), ss.fields("SS_ART_G_HONEYHIVE"), ss.fields("SS_ART_S_HONEYHIVE_1")
     for i, (name, what) in enumerate(choice["levels"].items()):
         up, disc = name.upper(), what["galaxy"]; folder = os.path.join(OUT, name, "bin")
-        header = take(folder, ("stage_%s" % name, "occl_", "rock_drops_"))
+        header = take(folder, ("stage_%s" % name, "occl_", "rock_drops_", "figure_"))
         for k in lists: lists[k] += macro(header, k).strip("{} ").split(", ")
         for k in most: most[k] = max(most[k], int(macro(header, k)))
         lines += ["#define STAGE_%s %d" % (up, stages + i), "#define GALAXY_%s (GALAXY_OF_GBA + %d)" % (up, i)]
@@ -153,6 +218,8 @@ def main():
             slots[2] = max(slots[2], ss.add("SS_ART_S_%s_%d" % (up, m), picture("ScenarioSelect", "Scenario", text, select), ss_title))
         hud.add("HUD_ART_T_%s_PLATE" % up, arts.add_canvas("plate", name_plate(ui, ui.msg["GalaxyNameShort_" + disc], 2), "plate"), hud_plate)
 
+        bits = read(os.path.join(OUT, name, "missions.txt")).split()
+        if bits != [str(m) for m in range(1, n + 1)]: shared.append("(stage) == STAGE_%s ? \"%s\"[(mission) - 1] : " % (up, "".join("\\%s" % b for b in bits)))
         numbers = lambda values: "{" + ", ".join(map(str, values)) + "}"
         rows["galaxies"].append("[GALAXY_%s] = {HUD_ART_T_%s_NAME, STAGE_%s, %d, %s, %s, {0}, HUD_ART_T_%s_PLATE}," % (
             up, up, up, n, numbers("HUD_ART_T_%s_M%d" % (up, m) for m in range(1, n + 1)), numbers(range(1, n + 1)), up))
@@ -172,15 +239,19 @@ def main():
             rows["samples"] += ["    { { %d, %d, %d }, { %d, %d, %d } },\n" % s for s in found_samples]
 
     header = take(os.path.join(OUT, "figures", "bin"), "figure_")
-    for kind in dict.fromkeys(choice["types"].values()): lines.append("#define OBJ_%s %s" % (kind.upper(), macro(header, "OBJ_" + kind.upper())))
+    lines += [l for l in header.splitlines() if re.match(r"#define ANIM_\w+ \d+$", l) and any(l.startswith("#define ANIM_%s_" % n.upper()) for n, w in choice["figures"].items() if "boss" in w or "clips" in w)]
+    for kind in [k for k in dict.fromkeys(choice["types"].values()) if macro(main_header, "OBJ_" + k.upper()) is None]: lines.append("#define OBJ_%s %s" % (kind.upper(), macro(header, "OBJ_" + kind.upper())))
     for k, v in [("OBJ_TYPE_COUNT", macro(header, "OBJ_TYPE_COUNT")), ("STAGE_COUNT", len(lists["STAGE_BLOBS"]))] + list(most.items()) + [(k, "{ %s }" % ", ".join(v)) for k, v in lists.items()]:
         lines += ["#undef " + k, "#define %s %s" % (k, v)]
     limit = int(macro(main_header, "FIGURE_SCREEN_POINT_LIMIT")); assert int(macro(header, "FIGURE_SCREEN_POINT_LIMIT")) <= limit
     lines += ["#define NEW_GALAXY_COUNT %d" % len(choice["levels"]), "extern const uint8_t hud_text_all[], ss_text_all[];", "#define hud_text hud_text_all", "#define ss_text ss_text_all"] + externs
     drawn = {name: what.get("figures", 24) for name, what in choice["levels"].items()}                  # objects drawn at once
     lines += ["#define NEW_FIGURES(stage) (%s24)" % "".join("(stage) == STAGE_%s ? %d : " % (n.upper(), v) for n, v in drawn.items() if v != 24), "#define NEW_FIGURES_MOST %d" % max([24, *drawn.values()])]
+    lines.append("#define MISSION_BIT(stage, mission) ((mission) < 1 ? (mission) : %s(mission))" % "".join(shared))
     for k in ("galaxies", "missions", "names", "scenarios", "hooks", "levels"): lines.append("#define NEW_%s %s" % (k.upper(), " \\\n    ".join([""] + rows[k])))
     write("galaxies_gen.h", "// Made by tools/tables.py from galaxies.json. Goes right after assets_gen.h.\n" + "\n".join(lines) + "\n")
+    write("movers_gen.h", "// Made by tools/tables.py: platforms that move, turn or appear\n" + moving_parts(choice["levels"], stages))
+    write("rides_gen.h", "// Made by tools/tables.py: the water courses\n" + ride_courses(choice["levels"], stages))
     write("levels_gen.h", "// Made by tools/tables.py: the new levels for render.c\n#define NEW_LEVELS %s\n" % " ".join(rows["render"]))
 
     text = ss.text().replace("uint8_t first, count, bank, slot;", "uint16_t first; uint8_t count, bank, slot;")
@@ -190,7 +261,7 @@ def main():
     if bases[-1] + sizes[-1] > 512: sys.exit("the names in the star list take too many tiles")
     for k, v in (("base", bases), ("size", sizes)): text = re.sub(r"(ss_slot_%s\[SS_SLOT_COUNT\] = \{ ).*?( \})" % k, lambda m: m.group(1) + ", ".join(map(str, v)) + m.group(2), text)
     write("ui/scenario_select_gen.h", text); write("ui/hud_tiles_gen.h", without_boxes(hud.text()))
-    write("ui/debug_points_gen.h", before(before(debug, "debug_stage_names", "".join(rows["debug"])), "debug_mission_names", "".join(rows["titles"])))
+    write("ui/debug_points_gen.h", before(before(debug.replace("debug_mission_names[STAGE_COUNT][6]", "debug_mission_names[STAGE_COUNT][%d]" % MOST_MISSIONS), "debug_stage_names", "".join(rows["debug"])), "debug_mission_names", "".join(rows["titles"])))
     intro = before(before(intro, "intro_cameras[] = {", "".join(rows["intros"])), "intro_samples[] = {", "".join(rows["samples"]))
     write("game/scenario_intro_gen.h", intro.replace("#define INTRO_CAMERA_COUNT %d" % intro_n, "#define INTRO_CAMERA_COUNT %d" % (intro_n + len(rows["intros"]))))
     write("hud_text.bin", hud.bank.data()); write("ss_text.bin", ss.bank.data())

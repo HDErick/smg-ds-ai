@@ -31,6 +31,9 @@ __attribute__((noinline)) static void scene_draw_figure(uint8_t* framebuffer, Fi
 }
 
 __attribute__((noinline)) static bool scene_figure_view_bounds(const Figure* f, const CameraView* view){
+    if(extra_figure_is(f)) return true;                       // looked at with their whole size before: a road stays when its middle is out of view
+    uintptr_t offset = (uintptr_t)f - (uintptr_t)&g_game.actors[0].figure;
+    if(offset < sizeof g_game.actors && actor_kinds[((const Actor*)((const uint8_t*)f - offsetof(Actor, figure)))->type].draw_extent) return true;     // so does a pole without its foot
     const FigureOps* ops = scene_figure_ops(f);
     return ops && ops->view_bounds && ops->view_bounds(f, view);
 }
@@ -136,6 +139,7 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
 #endif
     const ViewMode* mode = view_mode();
     fx reach = mode->figure_depth * gx_reach() >> 8;
+    if(megaleg_camera_on()) reach = fx_max(reach, 4 * FX(14000));                   // it is as tall as others are far away
     scene_loading_frame();
     STAT(1);
     for(int i = 0; i < game->figure_count; i++){
@@ -155,6 +159,8 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
     scene_draw_stage(false);
     if(g_has_far_stage) scene_draw_stage(true);
     oceanbowl_queue(&view);
+    rides_skins(&view);
+    bowser_glass(&view);
     if(game->stage_index == STAGE_OBSERVATORY){
         static const int32_t middle[3] = {0, 0, 1075};
         gx_core(middle, CORE_LOOK);
