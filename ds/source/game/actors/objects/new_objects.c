@@ -777,6 +777,7 @@ static void new_objects_figures(const CameraView* view){
     nozzle_figures(view);
     bowser_figures(view);
     bowserjr_figures(view);
+    lava_reactor_figures(view);
     megaleg_figures(view);
     rides_figures(view);
     moving_parts_figures(view);

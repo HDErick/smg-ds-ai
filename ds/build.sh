@@ -33,7 +33,7 @@ for s in $LEVELS --figures; do [ -f $G/$s.done ] || { echo "$s could not be conv
 newer $G/gen/galaxies.s $LIST tools/tables.py tools/shapes.py tools/bosses.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
 newer $G/gen/comets_gen.h tools/comets.py $GBA/galaxy.gba && python3 -B tools/comets.py .. $G $DISC
 mkdir -p nitrofs/models; POSES=$GBA/constructed/.done     # the figures and their animations
-for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck" "bowser" "bowserjr"; do
+for g in "mario mariobee ghostmario pipe core" "rosetta dinopackun otaking otakinglv2" "stinkbugparent bossstinkbug icemerameraking" "dodoryu bosskameck" "bowser" "bowserjr"; do
     for m in $g; do [ nitrofs/models/$m.bin -nt tools/hires.py ] && [ nitrofs/models/$m.bin -nt $POSES ] || python3 -B tools/hires.py .. nitrofs/models $m & done; finish
 done
 [ nitrofs/title.s -nt tools/title.py ] && [ nitrofs/title.s -nt $POSES ] || python3 -B tools/title.py .. nitrofs

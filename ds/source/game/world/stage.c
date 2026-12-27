@@ -115,7 +115,7 @@ static void stage_load_model(const StageHeader* header){
     for(unsigned k = 0; k < sizeof models / sizeof *models; k++)
         for(uint32_t i = 0; i < header->object_count; i++)
             if(objects[i].type == models[k].type && (!g_game.scenario || objects[i].scenarios >> (g_game.scenario - 1) & 1)){
-                gx_local_model(models[k].name);
+                gx_local_model(models[k].type == OBJ_OTAKING && g_game.stage_index == STAGE_LAVAREACTOR ? "otakinglv2" : models[k].name);
                 g_local_figure = models[k].figure;
                 return;
             }

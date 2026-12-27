@@ -599,7 +599,7 @@ edit("actors/objects/valves.c", ("    return &ffv_pose_dictionary[id];\n", """  
 edit("main.c",
      ('#include "assets_gen.h"\n', '#include "assets_gen.h"\n#include "galaxies_gen.h"\n'),
      ('#include "actors/objects/coin_block.h"\n', '#include "actors/objects/coin_block.h"\n#include "actors/objects/new_objects.h"\n'),
-     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "comets_gen.h"\n#include "movers_gen.h"\n#include "actors/objects/new_objects.c"\n#include "actors/objects/moving_parts.c"\n#include "actors/objects/hazards.c"\n#include "actors/objects/sling_pod.c"\n#include "actors/objects/gate_objects.c"\n#include "actors/objects/bowser.c"\n#include "actors/objects/bowserjr.c"\n#include "actors/objects/koopa.c"\n#include "actors/objects/megaleg.c"\n#include "rides_gen.h"\n#include "actors/objects/rides.c"\n'))
+     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "comets_gen.h"\n#include "movers_gen.h"\n#include "actors/objects/new_objects.c"\n#include "actors/objects/moving_parts.c"\n#include "actors/objects/hazards.c"\n#include "actors/objects/sling_pod.c"\n#include "actors/objects/gate_objects.c"\n#include "actors/objects/bowser.c"\n#include "actors/objects/bowserjr.c"\n#include "actors/objects/lava_reactor.c"\n#include "actors/objects/koopa.c"\n#include "actors/objects/megaleg.c"\n#include "rides_gen.h"\n#include "actors/objects/rides.c"\n'))
 edit("game/game.h",
      ("    uint8_t name_art;", "    uint16_t name_art;"), ("    uint8_t mission_arts[6];", "    uint16_t mission_arts[7];"), ("    uint8_t star_ids[6];", "    uint8_t star_ids[7];"), ("    uint8_t starts[6];", "    uint8_t starts[7];"), ("    uint8_t plate_art;", "    uint16_t plate_art;"),
      ("    GALAXY_COUNT\n", "    GALAXY_OF_GBA,\n    GALAXY_COUNT = GALAXY_OF_GBA + NEW_GALAXY_COUNT\n"))
@@ -645,6 +645,9 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
     [OBJ_BOWSER] = {figure_bowser, 64, 0, 0, 0, .init = bowser_init, .think = bowser_think, .hidden = bowser_hidden},
     [OBJ_BOWSERJR] = {figure_bowserjr, 64, 0, 0, 0, .init = bowserjr_init, .think = bowserjr_think, .hidden = bowserjr_hidden},
     [OBJ_MEGALEG] = {figure_cannon_shell, 64, 0, 0, 0, .init = megaleg_init, .think = megaleg_think, .hidden = never_shown},
+    [OBJ_LAVABUBBLE] = {figure_lavabubble, 64, FX(50), FX(50), 0, .init = lavabubble_init, .think = lavabubble_think, .star_piece = lavabubble_star_hit,
+                        .pointer_radius = lavabubble_pointer_radius, .pointer_target = lavabubble_pointer_target},
+    [OBJ_LAVAARCH] = {figure_lavaarch, 64, 0, 0, 0, .flags = KIND_NO_POINTER, .init = lavaarch_init, .think = lavaarch_think, .hidden = never_shown},
     [OBJ_KOOPA] = {figure_koopa, 64, FX(65), FX(65), 0, .init = koopa_init, .think = koopa_think, .hidden = koopa_hidden, .flags = KIND_ENEMY},
     [OBJ_KURIBOCHIEF] = {figure_runaway, 64, 0, 0, 0, .init = enemy_group_init, .think = enemy_group_think, .hidden = never_shown},
     [OBJ_SPACECOCOON] = {figure_sling_pod, 64, 0, 0, 0, .init = sling_pod_init, .think = sling_pod_think},
@@ -661,7 +664,7 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
     [OBJ_TIMERCOINBLOCK] = {figure_coinblock, 64, FX(0), FX(0), 0, .init = timer_coin_block_init, .think = timer_coin_block_think},
 """))
 edit("actors/actors.c",
-     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_RUNAWAYRABBIT] = UNCLIPPED_ALWAYS,\n    [OBJ_RUNAWAYCOUNTER] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOGROUP] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOCHIEF] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSER] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSERJR] = UNCLIPPED_ALWAYS,\n    [OBJ_MEGALEG] = UNCLIPPED_ALWAYS,\n    [OBJ_SKIMMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ROLLGLOBE] = UNCLIPPED_ALWAYS,\n    [OBJ_DRIFTPEARL] = UNCLIPPED_ALWAYS,\n    [OBJ_SPACECOCOON] = UNCLIPPED_ALWAYS,\n    [OBJ_METEORSTRIKE] = UNCLIPPED_ALWAYS,\n    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_JUMPBEAMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ELECTRICRAILMOVING] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
+     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_RUNAWAYRABBIT] = UNCLIPPED_ALWAYS,\n    [OBJ_RUNAWAYCOUNTER] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOGROUP] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOCHIEF] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSER] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSERJR] = UNCLIPPED_ALWAYS,\n    [OBJ_LAVAARCH] = UNCLIPPED_ALWAYS,\n    [OBJ_MEGALEG] = UNCLIPPED_ALWAYS,\n    [OBJ_SKIMMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ROLLGLOBE] = UNCLIPPED_ALWAYS,\n    [OBJ_DRIFTPEARL] = UNCLIPPED_ALWAYS,\n    [OBJ_SPACECOCOON] = UNCLIPPED_ALWAYS,\n    [OBJ_METEORSTRIKE] = UNCLIPPED_ALWAYS,\n    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_JUMPBEAMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ELECTRICRAILMOVING] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
      ("mario_link_reset, fluff_reset,\n", "mario_link_reset, fluff_reset, new_objects_reset,\n"),
      ("    plant_extra_figures();\n}", "    plant_extra_figures();\n    new_objects_figures(view);\n}"))
 # more objects at once, and more of them drawn where galaxies.json asks for it ("figures")
@@ -713,7 +716,7 @@ static void railmove_think(Actor* a){
 edit("actors/actor_kinds.c", (".spawned = tico_spawned, .think = talk_actor_think,", ".spawned = tico_spawned, .think = helper_think,"))
 edit("actors/actor_kinds.c", ("[OBJ_POLE] = {figure_pole, 64, FX(0), FX(0), 0}", "[OBJ_POLE] = {figure_pole, 64, FX(0), FX(0), 0, .flags = KIND_OWN_SCALE | KIND_EXTENT_IN_RANGE, .init = pole_init, .think = pole_think, .draw_extent = pole_extent}"))
 edit("actors/objects/flip_panel.c", ("a->zone == b->zone && a->args[6] >= 0 &&", "a->zone == b->zone && (a->args[6] >= 0 || g_game.stage_index >= STAGE_GATEWAY) &&"), ("            switch_set(actor_switch_key(a, SWITCH_A), true);\n            a->active = 0;", "            switch_set(actor_switch_key(a, SWITCH_A), true);\n            if(g_game.stage_index >= STAGE_HURRYSCURRY) puzzle_star_come(a);\n            a->active = 0;"))
-edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_RUNAWAYRABBIT:\n    case OBJ_RUNAWAYCOUNTER:\n    case OBJ_KURIBOGROUP:\n    case OBJ_KURIBOCHIEF:\n    case OBJ_BOWSER:\n    case OBJ_BOWSERJR:\n    case OBJ_MEGALEG:\n    case OBJ_SKIMMER:\n    case OBJ_ROLLGLOBE:\n    case OBJ_DRIFTPEARL:\n    case OBJ_SPACECOCOON:\n    case OBJ_METEORSTRIKE:\n    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
+edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_RUNAWAYRABBIT:\n    case OBJ_RUNAWAYCOUNTER:\n    case OBJ_KURIBOGROUP:\n    case OBJ_KURIBOCHIEF:\n    case OBJ_BOWSER:\n    case OBJ_BOWSERJR:\n    case OBJ_LAVAARCH:\n    case OBJ_MEGALEG:\n    case OBJ_SKIMMER:\n    case OBJ_ROLLGLOBE:\n    case OBJ_DRIFTPEARL:\n    case OBJ_SPACECOCOON:\n    case OBJ_METEORSTRIKE:\n    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
 
 # --- platforms with many triangles: only those near the place in question go into the list, which holds 128 -------------------
 edit("world/collision.c", ("        for(int t = 0; t < d->count && count < COL_MAX_CANDIDATES; t++)\n            out->index[count++] = (uint16_t)(COL_DYN_BASE + d->first + t);",
@@ -796,3 +799,14 @@ edit("player/mario.c",
       "        p->ground_normal = hit.normal;\n"),
      ("    m->position16 = V3(feet.x << 8, feet.y << 8, feet.z << 8);\n    p->figure.position = feet;\n    p->was_on_ground = p->on_ground;\n",
       "    if(!keeps) m->position16 = V3(feet.x << 8, feet.y << 8, feet.z << 8);\n    p->figure.position = feet;\n    p->was_on_ground = p->on_ground;\n"))
+
+# --- the king of the lava, second time (actors/objects/lava_reactor.c) ------------------------------------------------------
+edit("actors/bosses/otaking.c",
+     ("    if(ball->health <= a->health){", "    if(ball->health <= otaking2_returned(a)){"),
+     ("static void otaking_think(Actor* a){\n", "static void otaking_think(Actor* a){\n    otaking2_tick(a);\n"),
+     ("        if(actor_has_switch(a, SWITCH_A) ? actor_switch_on", "        if(otaking2() ? otaking2_wakes(a) : actor_has_switch(a, SWITCH_A) ? actor_switch_on"),
+     ("        int t1 = a->state == OTAKING_WAIT ? 75 : 45;", "        int t1 = (a->state == OTAKING_WAIT ? 75 : 45) / (otaking2() ? 2 : 1);"))
+# the king's star lies on the far side of his ring: it has to be there when he goes down
+edit("actors/stream.c", ("stream_decor(o->type) ? STREAM_SPAWN_ITEMS : STREAM_SPAWN)))", "stream_decor(o->type) ? STREAM_SPAWN_ITEMS : o->type == OBJ_POWERSTAR ? STREAM_KEEP - FX(100) : STREAM_SPAWN)))"))
+# and it has to fly in however far Mario stands from it: he is held until it has arrived
+edit("actors/actors.c", ("    return penguin_unclipped(a) || a->type == OBJ_ICESTEP ||", "    return penguin_unclipped(a) || star_appear_busy(a) || a->type == OBJ_ICESTEP ||"))

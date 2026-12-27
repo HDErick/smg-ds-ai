@@ -104,6 +104,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
         int look = detailed == GX_MARIO && figure == &g_game.player.figure ? mario_power_mode() - 1 : 0;
         int count;
         if(g_figure_order && g_figure_order(figure, 0, false, &count)) look = 1;       // the Mandibug without its child
+        if(g_local_figure == figure_otaking && figure->model == figure_otaking && otaking_bareheaded(figure)) look = 1;
         STAT_LESS(7);
         uint32_t sky = 0;
         if(detailed == GX_GHOST) rom_read(&sky, model_textures(figure->model), sizeof sky);

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #define PART_KEY 0x14000
 #define PART_OF_BOSS 100
+#define PART_SINKS 90                    // goes down while Mario stands on it, until its switch is on
+#define PART_DEEPEST FX(260)
 typedef struct {
     fx along;                            // where it is on its path
     int32_t turned;                      // hundredths of a degree
@@ -79,7 +81,9 @@ static void parts_start(int first, int count){
 // Parts of a boss (axis 100 and more) are where he says
 static v3 part_at(const MovingPart* p, const PartState* s){
     if(p->axis >= PART_OF_BOSS){ v3 at, up, front; megaleg_part(p->axis - PART_OF_BOSS, &at, &up, &front); return at; }
-    return p->rail >= 0 ? rail_position_at(p->rail, s->along) : V3(p->pos[0], p->pos[1], p->pos[2]);
+    v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
+    if(p->axis == PART_SINKS) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
+    return p->rail >= 0 ? rail_position_at(p->rail, s->along) : at;
 }
 static bool part_is_there(const MovingPart* p, const PartState* s){
     if(p->axis >= PART_OF_BOSS) return megaleg_part_there(p->axis - PART_OF_BOSS);
@@ -180,6 +184,7 @@ static void part_now(const MovingPart* p, const PartState* s, v3* at, v3* up, v3
     *at = V3(p->pos[0], p->pos[1], p->pos[2]);
     *up = v3_from_i16(p->up);
     *front = v3_from_i16(p->front);
+    if(p->axis == PART_SINKS){ *at = part_at(p, s); return; }
     if(p->rail >= 0){
         *at = rail_position_at(p->rail, s->along);
         int how = rail_get(p->rail)->args[0];
@@ -207,7 +212,11 @@ static void moving_parts_tick(void){
         PartState* s = &g_parts[i];
         const PartShape* shape = &g_part_shapes[p->shape - g_part_shape_first];
         bool there = part_is_there(p, s), jumped = false;
-        if(there && g_game.scene == SCENE_PLAY && (p->start < 0 || switch_on(p->start))){
+        if(p->axis == PART_SINKS){
+            int set = s->solid && !switch_on(p->start) ? part_set(i) : -1;
+            if(set >= 0 && mover_carries_mario(set)) s->along = fx_min(s->along + (g_game.tick & 1), PART_DEEPEST);
+            else s->along = fx_max(s->along - 1, 0);
+        } else if(there && g_game.scene == SCENE_PLAY && (p->start < 0 || switch_on(p->start))){
             int set = p->wait == 1 && !s->over && s->solid ? part_set(i) : -1;
             bool moves = p->wait != 1 || (set >= 0 && mover_carries_mario(set)) || (p->rail >= 0 && s->along > 0);
             if(moves && p->turn) part_turn(p, s);

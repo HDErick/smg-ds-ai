@@ -458,7 +458,10 @@ FITTED = {
                        cut=lambda p: p[2] < -1.05),       # the tail: the game draws it in pieces
     # King Kaliente. 0 body, 1 2 5 jewels, 3 cloak, 4 crown
     "otaking": dict(target=740, importance={1: 3.0, 2: 3.0, 5: 3.0, 4: 1.5}, pictures=[("OtaKingBody", 128, 128), ("Crown", 64, 64)],
-                    image_of={0: 0, 1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plain=(0,), shade=(0.68, 0.24, 0.16), tint={0: (1.0, 0.68, 0.6), 4: (1.7, 1.45, 0.7)}, light=(1.3, 0)),
+                    image_of={0: 0, 1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plain=(0,), shade=(0.68, 0.24, 0.16), tint={0: (1.0, 0.68, 0.6), 4: (1.7, 1.45, 0.7)}, light=(1.3, 0), looks=2, only={2: 0, 4: 0}),      # look 1: his crown is gone
+    # the same king in dome 5: other colours, another crown
+    "otakinglv2": dict(of="otaking", model="ObjectData/OtaKingLv2.arc:otakinglv2.bdl", target=740, importance={1: 3.0, 2: 3.0, 5: 3.0, 4: 1.5}, pictures=[("OtaKingBodyLv2", 128, 128), ("CrownLv2", 64, 64)],
+                       image_of={0: 0, 1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plain=(0,), shade=(0.68, 0.24, 0.16), light=(1.3, 0), looks=2, only={2: 0, 4: 0}),
     # Mandibug with its child on the back, look 1 without. Child: 0 body, 1 15 eyes, 3 shell, 11 to 14 feet
     "stinkbugparent": dict(target=760, light=(1.25, 0), importance={1: 4.0, 15: 4.0, 2: 4.0, 10: 4.0, 3: 1.5}, pictures=[("StinkBugSmallBody", 128, 128), ("StinkBugSmallEye", 32, 32), ("StinkBugChildEye", 32, 32)],
                            image_of={0: 0, 1: 2, 2: 1, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 1, 11: 0, 12: 0, 13: 0, 14: 0, 15: 2},
@@ -479,13 +482,14 @@ HIDE = 0xFFFFFFFF             # instead of a texture: not in this look
 
 
 def fitted(name):
-    this = FITTED[name]; image_of, looks = this["image_of"], this.get("looks", 1)
+    this = FITTED[name]; image_of, looks, recipe = this["image_of"], this.get("looks", 1), this.get("of", name)      # of: made like that one
     pak = read_pak(os.path.join(GBA, "asset_construction/figures/figures.pak"))
-    cfg = next(c for c in json.loads(pak["index.json"]) if c["name"] == name)
-    fig = F.Figure(dump, cfg, {k: pak.get(k + "/" + name, b"") for k in "mkuf"})
+    cfg = next(c for c in json.loads(pak["index.json"]) if c["name"] == recipe)
+    fig = F.Figure(dump, cfg, {k: pak.get(k + "/" + recipe, b"") for k in "mkuf"})
     for f in cfg["files"]: fig.build(f)
     model, skin = fig.srcs[0].model, fig.skin
-    posed = any(op[0] == "v" and op[2].get("posed") for f in cfg["files"] if f["n"] == name + ".obj" for op in f["prog"])
+    posed = any(op[0] == "v" and op[2].get("posed") for f in cfg["files"] if f["n"] == recipe + ".obj" for op in f["prog"])
+    source = this.get("model", cfg["src"][0]); model = J.Model(dump.load(source)) if "model" in this else model
     mesh = Mesh(model); mesh.faces = [f for f in mesh.faces if f[0][1] in image_of and not any(this.get("cut", lambda p: False)(fig.fwd(mesh.pos[c[0]])) for c in f)]; first = len(mesh.faces)
     mesh.simplify(this["target"], 40.0, this["importance"])
     ahead = this.get("ahead", {})
@@ -495,13 +499,13 @@ def fitted(name):
     per = {}
     for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
     print("%s: %d of %d triangles; per material %s" % (name, len(mesh.faces), first, sorted(per.items())))
-    folder = os.path.join(GBA, "build/constructed/assets/figures", name)
+    folder = os.path.join(GBA, "build/constructed/assets/figures", recipe)
     load = lambda n: [tuple(map(float, l.split()[1:4])) for l in open(os.path.join(folder, n)) if l.startswith("v ")]
     keys = cfg["keys"][::max(1, len(cfg["keys"]) // 70)]
     sources, poses = [load(k[0]) for k in keys], [fig.pose(tuple(k[1:4]) + ((tuple(tuple(o) for o in k[4]),) if len(k) > 4 else ())) for k in keys]
     bone = lambda s: max((w, j) for j, w in s)[1] if s else -1
     weights = lambda p: tuple(mesh.skin[p].items())
-    rest = load(name + ".obj"); size = max(max(p[k] for p in rest) - min(p[k] for p in rest) for k in range(3))
+    rest = load(recipe + ".obj"); size = max(max(p[k] for p in rest) - min(p[k] for p in rest) for k in range(3))
     stand = {p: mesh.pos[p] for p in used}
     if skin["bkey"]:                                              # the game's figure stands in one of the poses
         mats = fig.pose(skin["bkey"])
@@ -545,7 +549,7 @@ def fitted(name):
     left = [p for p in used if best[p][1] > 0.04 * size]
     print("%s: %.1f%% of its size off on average, %d points more than 4%%: bones %s, worst %.1f%%" % (name, 100 * sum(b[1] for b in best.values()) / len(used) / size, len(left),
           sorted({bone(weights(p)) for p in left}), 100 * max(b[1] for b in best.values()) / size))
-    paint_and_write(name, this, mesh, used, [best[p][0] for p in used], len(rest), [(dump.load(cfg["src"][0]), model.texture_names)])
+    paint_and_write(name, this, mesh, used, [best[p][0] for p in used], len(rest), [(dump.load(source), model.texture_names)])
 
 
 def paint_and_write(name, this, mesh, used, links, sources, files):

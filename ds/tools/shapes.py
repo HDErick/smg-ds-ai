@@ -178,7 +178,7 @@ def write(folder, name, shape, write_png, scale=0.004):
     out.append("usemtl %s_own" % name)
     for t, c, l in s.faces:
         row = []
-        for p in t:
+        for p in t[::-1]:                                                             # the engine's figures run the other way round
             key = tuple(round(v * scale, 5) for v in p)
             if key not in numbers: numbers[key] = len(numbers) + 1; out.append("v %.5f %.5f %.5f" % key)
             row.append("%d/%d" % (numbers[key], c * SHADES + l + 1))
