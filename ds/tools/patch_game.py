@@ -411,8 +411,8 @@ edit("actors/bosses/icechild.c",
 """))
 edit("world/camera_galaxy.c",       # the camera of Bowser's planet looks at him, too
      ("    case CAM_WONDER_PLANET:\n    case CAM_MEDIAN_PLANET: {", "    case CAM_MEDIAN_PLANET:\n        if(bowser_camera(cp, t)) break;\n        // fall through\n    case CAM_WONDER_PLANET: {"),
-     ("    switch(cp->type){\n    case CAM_SPIRAL:", "    if(bowserjr_camera() || megaleg_camera()) return;\n    switch(cp->type){\n    case CAM_SPIRAL:"),
-     ("    bool framed = cutscene_blocks(BLOCK_CAMERA_FRAMING);", "    bool framed = cutscene_blocks(BLOCK_CAMERA_FRAMING) || bowserjr_camera_on() || megaleg_camera_on();"))
+     ("    switch(cp->type){\n    case CAM_SPIRAL:", "    if(bowserjr_camera() || megaleg_camera() || bowser_carry_camera()) return;\n    switch(cp->type){\n    case CAM_SPIRAL:"),
+     ("    bool framed = cutscene_blocks(BLOCK_CAMERA_FRAMING);", "    bool framed = cutscene_blocks(BLOCK_CAMERA_FRAMING) || bowserjr_camera_on() || megaleg_camera_on() || bowser_carry_on();"))
 edit("world/camera_galaxy.c",       # up to 40 long rays in one frame whenever Mario was hidden: now three a frame
      ("""    v3 eye = cam->position, up = cam->up;
     int best = 100;
@@ -810,3 +810,4 @@ edit("actors/bosses/otaking.c",
 edit("actors/stream.c", ("stream_decor(o->type) ? STREAM_SPAWN_ITEMS : STREAM_SPAWN)))", "stream_decor(o->type) ? STREAM_SPAWN_ITEMS : o->type == OBJ_POWERSTAR ? STREAM_KEEP - FX(100) : STREAM_SPAWN)))"))
 # and it has to fly in however far Mario stands from it: he is held until it has arrived
 edit("actors/actors.c", ("    return penguin_unclipped(a) || a->type == OBJ_ICESTEP ||", "    return penguin_unclipped(a) || star_appear_busy(a) || a->type == OBJ_ICESTEP ||"))
+edit("actors/actor_kinds.c", ("    [OBJ_FIREBALL] = {figure_fireball, 64,", "    [OBJ_FIREBALL] = {figure_fireball_hot, 64,"))      # the GBA's picture of it is a black stone: only one layer of its material

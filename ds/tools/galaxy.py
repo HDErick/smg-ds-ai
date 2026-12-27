@@ -27,6 +27,7 @@ NEAR, FAR = 5000, 900                           # triangles, unless galaxies.jso
 NEAR_PIECE, FAR_PIECE = 1200.0, 4000.0          # separate parts up to this size may be left out
 SOLID_MOST, POINTS_MOST = 29000, 32000          # what the asset compiler takes in one level
 FAR_POINTS_MOST = 1500
+FINE_FAR = 180                                  # triangles from afar of a model with a share of its own
 GRAVITIES = {"gpoint", "gcube", "gplanebox", "gplane", "gplanecyl", "gdisk", "gdisktorus", "gwire", "gsegment"}
 QUIET = {"Mario", "GeneralPos", "DemoGroup", "ViewGroupCtrlCube", "LightCtrlCube", "BloomCube", "DepthOfFieldCube", "LensFlareArea",
          "BrightSun", "ScreenBlurCube", "AudioEffectSphere", "ChangeBgmCube", "SoundEmitterCube", "SoundEmitterSphere"}   # nothing to see or to do for these
@@ -49,6 +50,7 @@ def kinds(root):
 MOVING = {n: "0x%08X" % jhash(n) for n in ("MoveConditionType", "RotateSpeed", "RotateAngle", "RotateAxis", "RotateAccelType", "RotateStopTime", "RotateType")}
 STAYS = {"ElectricRail", "ElectricBall", "JumpHole", "CoconutTree", "WanwanRollingMini", "SeesawMoveNutB", "OceanSmallTurtle",
          "AsteroidBlockRotateStepA", "InvisibleWall10x10", "InvisibleWall10x20"}      # with a rail or a turn that means something else
+FALLS = {"KoopaBattleMapStair", "KoopaBattleMapStairBig"}      # knocked out by a meteor, args[0] ticks after its SW_A goes on
 SINKS = {"FloaterOtakingFloaterA"}                         # goes down under Mario, until its SW_A is on
 PART_SOLID, PART_MOST, PART_RADIUS = 700, 160, 6000.0    # solid triangles in the original and here; the largest piece that may move
 
@@ -62,6 +64,8 @@ def moves(level, o):
     if o["name"] in SINKS:
         sw = o.get("switches") or {}; start = switch_key(level.lines.zone_of(o), sw["SW_A"]) if "SW_A" in sw else -1
         return {"rail": -1, "wait": 0, "turn": 0, "angle": 0, "axis": 90, "stop": 0, "again": 0, "appear": -1, "start": start}
+    if o["name"] in FALLS:
+        return {"rail": -1, "wait": 0, "turn": 0, "angle": 0, "axis": 91, "stop": max(o["args"][0], 0), "again": 0, "appear": -1, "start": switch_key(level.lines.zone_of(o), o["switches"]["SW_A"])}
     get = lambda n, default: next((v for v in (o["fields"].get(MOVING[n]), o["fields"].get(n)) if v not in (None, -1)), default)
     rail, condition, turn = rail_of(level, o), get("MoveConditionType", 0), get("RotateSpeed", 0); sw = o.get("switches") or {}
     if rail and not any(p["args"][0] > 0 for p in rail["points"]): rail = None
@@ -227,6 +231,17 @@ class Surface(light.Material):
         return [abs(s) or 1.0 for s in m[1]] if m else [1.0, 1.0]
 
 
+def colours_of(b):
+    """The colours that a .brk gives the constants of its materials at its start: {(material, number of the constant): (r, g, b)}"""
+    o = b.index(b"TRK1"); half = lambda x: struct.unpack_from(">H", b, o + x)[0]; word = lambda x: struct.unpack_from(">I", b, o + x)[0]; found = {}
+    for i in range(half(12)):
+        entry = word(0x20) + 28 * i; name = o + word(0x30) + half(word(0x30) + 4 + 4 * i + 2); values = []
+        for k in range(3):
+            count, first = half(entry + 6 * k), half(entry + 6 * k + 2); values.append(struct.unpack_from(">h", b, o + word(0x38 + 4 * k) + 2 * (first + (count > 1)))[0] / 255)
+        found[b[name:b.index(b"\0", name)].decode("ascii"), b[o + entry + 24]] = values
+    return found
+
+
 class Texture:
     def __init__(self, data, header):
         self.wrap = data[header + 6], data[header + 7]; self.levels, self.all = textures_gx.bti_levels(data, header, False), None
@@ -281,8 +296,8 @@ def open_ways(objects, known):
 # the large crystal cage, the note fairy, the puzzle of panels, 100 coins, the king of the lava, the great bosses
 BRINGS = {"\u30af\u30ea\u30b9\u30bf\u30eb\u30b1\u30fc\u30b8[\u5927]", "\u97f3\u7b26\u306e\u5996\u7cbe", "\u30d5\u30ea\u30c3\u30d7\u30d1\u30cd\u30eb\u76e3\u8996\u8005",
           "\uff11\uff10\uff10\u679a\u30b3\u30a4\u30f3", "\u30aa\u30bf\u30ad\u30f3\u30b0",
-          # Megaleg, Bowser, Bowser Jr.'s airship, Bowser
-          "\u4e09\u811a\u30dc\u30b9", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff11\uff09", "\u30af\u30c3\u30d1\uff2a\uff52\u30b7\u30c3\u30d7", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff12\uff09"}
+          # Megaleg, Bowser, Bowser Jr.'s airship, Bowser twice more
+          "\u4e09\u811a\u30dc\u30b9", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff11\uff09", "\u30af\u30c3\u30d1\uff2a\uff52\u30b7\u30c3\u30d7", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff12\uff09", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff13\uff09"}
 
 
 def early_stars(scenarios, also=()):
@@ -406,6 +421,10 @@ class Level:
         if "MAT3" not in model.sec: return out
         textures = [Texture(data, h) for h in textures_gx.j3d_texture_headers(data)]
         surfaces = [Surface(data, model, i, info, textures) for i, info in enumerate(material_info(data))]
+        if name in self.choice.get("colours", ()):                             # painted by an animation: the model itself says black
+            for (material, k), colour in colours_of(arc.get(files["wait.brk"])).items():
+                for surface, known in zip(surfaces, model.materials):
+                    if known["name"] == material and k < 3: surface.regs[k] = colour
         vtx, _ = model.sec["VTX1"]; p = vtx + u32(data, vtx + 8); paint = u32(data, vtx + 0x0C + 3 * 4); form = None
         while u32(data, p) != 0xFF:
             if u32(data, p) == 11: form = u32(data, p + 8)
@@ -463,7 +482,7 @@ class Level:
         for entry, p, (a, b) in zip(self.surfaces, paint, area):
             surface = entry[1]; mean = [v / p[3] for v in p[:3]] if p[3] else [1.0] * 3
             px = surface.picture(mean); name = pictures.setdefault(tuple(px), entry[0])
-            entry += [name, px, min(max(math.sqrt(a / b), 50.0), 20000.0) if b > 1e-9 else 1000.0]
+            entry[2:5] = [name, px, min(max(math.sqrt(a / b), 50.0), 20000.0) if b > 1e-9 else 1000.0]
 
 
 # --- reduction ---------------------------------------------------------------------------------------------------------
@@ -671,13 +690,21 @@ def build(root, out, name, disc):
     known = kinds(root); level = Level(disc, choice["galaxy"], known, choice); level.load(); level.bake()
     print("%s (%s): %d triangles to draw, %d solid" % (name, choice["galaxy"], len(level.drawn), len(level.solid))); report(level)
     tool, scratch = os.path.join(root, "ds", "build", "reduce"), os.path.join(out, name, "reduce")
-    near, said = reduce(tool, scratch, drawn_triangles(level), choice.get("near", NEAR), choice.get("error", 0.0), NEAR_PIECE); print("  near:", said)
-    wanted, piece = choice.get("far", FAR), FAR_PIECE
+    full, own = drawn_triangles(level), []                                   # "fine": models with a share of their own, as the planet of a great fight
+    for model, many in choice.get("fine", {}).items():
+        mine = {s for s, entry in enumerate(level.surfaces) if entry[0].rpartition("_")[0] == model.lower()}
+        if not mine: sys.exit("fine: %s is not in the level" % model)
+        few, said = reduce(tool, scratch, [t for t in full if t[1] >> 8 in mine], many); print("  %s:" % model, said)
+        own.append(few); full = [t for t in full if t[1] >> 8 not in mine]
+    near, said = reduce(tool, scratch, full, choice.get("near", NEAR), choice.get("error", 0.0), NEAR_PIECE); print("  near:", said)
+    wanted, piece = choice.get("far", FAR), FAR_PIECE; places = lambda faces: len({tuple(round(v) for v in c[:3]) for corners, _ in faces for c in corners})
+    afar = [face for few in own for face in reduce(tool, scratch, few, FINE_FAR)[0]]; most = FAR_POINTS_MOST - places(afar)
     while True:
         far, said = reduce(tool, scratch, near, wanted, 0.0, piece)
-        if len({tuple(round(v) for v in c[:3]) for corners, _ in far for c in corners}) <= FAR_POINTS_MOST: break
+        if places(far) <= most: break
         wanted, piece = wanted * 9 // 10, piece * 1.5
     print("  far:", said)
+    near, far = near + [face for few in own for face in few], far + afar
 
     def visible(obj, faces, materials):
         for corners, m in faces:
@@ -755,6 +782,23 @@ class Figures(Level):
         self.shelf, self.choice, self.models = Shelf(disc), {}, {}
 
 
+def lay_flame(shelf):
+    """A flame's colours lie along it and stay as they are beyond their ends: the picture has to hold the whole way"""
+    for s, entry in enumerate(shelf.surfaces):
+        v = [uv[1] for d in shelf.drawn if d[3] == s for uv in d[1]]; low, high = min(v), max(v); entry += [None] * 3 + [(low, high)]
+        shelf.drawn = [d if d[3] != s else (d[0], [(u, 0.02 + 0.96 * (w - low) / (high - low)) for u, w in d[1]], *d[2:]) for d in shelf.drawn]
+
+
+def flame(surface, ends):
+    """Its picture: colours from nose to tail, torn by the noise that the original shifts them with"""
+    colours, noise, out = surface.maps[0], surface.maps[1], []
+    for y in range(32):
+        for x in range(32):
+            w = ends[0] + (ends[1] - ends[0]) * (1 - (y + 0.5) / 32); rough = noise.average((x + 0.5) / 32, (y + 0.5) / 32, 1 / 32, 1 / 32)[0] - noise.whole()[0]
+            c = colours.average(0.5, min(max(1 - w + 1.2 * rough, 0.01), 0.99), 1 / 16, 1 / 64); out.append((*(round(255 * v) for v in c[:3]), 255 if c[3] > 0.45 else 0))
+    return out
+
+
 def build_figures(root, out, disc):
     base, lines, shelf = os.path.join(out, "figures"), [], Figures(disc)
     for name, what in settings()["figures"].items():
@@ -763,7 +807,11 @@ def build_figures(root, out, disc):
         if "shape" in what: lines += shapes.write(folder, name, what["shape"], write_png); continue        # our own models
         shelf.surfaces, shelf.drawn, shelf.models = [], [], {}
         for tri, s in shelf.model(what["model"]): shelf.drawn.append(([p for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, 0))
-        shelf.bake(); faces, said = reduce(os.path.join(root, "ds", "build", "reduce"), os.path.join(base, "reduce"), drawn_triangles(shelf), what.get("triangles", 100), 0.0, what.get("piece", 0.0)); print("%s: %s" % (name, said))
+        if "flame" in what: lay_flame(shelf)
+        shelf.bake()
+        if "flame" in what:
+            for entry in shelf.surfaces: entry[2:4] = [entry[0], flame(entry[1], entry[5])]
+        faces, said = reduce(os.path.join(root, "ds", "build", "reduce"), os.path.join(base, "reduce"), drawn_triangles(shelf), what.get("triangles", 100), 0.0, what.get("piece", 0.0)); print("%s: %s" % (name, said))
         if "constant" in what:                                                      # the colour that a .brk animation gives it
             for entry in shelf.surfaces: entry[1].consts[0] = [v / 255 for v in what["constant"]]; del entry[2:]
             shelf.bake()

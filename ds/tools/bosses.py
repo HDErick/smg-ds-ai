@@ -21,7 +21,7 @@ BOSSES = {
                    clips=[("wait", "wait", 8), ("walk", "walk", 5), ("run", "run", 4), ("roar", "demokoopapowerup", 7), ("leapstart", "jumpawaystart", 5), ("leap", "jumpaway", 8),
                           ("jumpstart", "jumpstart", 5), ("jump", "jump", 6), ("land", "land", 5), ("dropstart", "hipdropjumpstart", 5), ("droprise", "hipdropjump", 6), ("drop", "hipdrop", 6),
                           ("dropland", "hipdropland", 5), ("wavestart", "shockwavejumpstart", 5), ("wavejump", "shockwavejump", 6), ("waveland", "shockwaveland", 5),
-                          ("firestart", "attackfirestart", 6), ("fire", "attackfire", 5), ("tail", "attacktail", 5), ("rollstart", "attackrollstart", 5), ("rollend", "attackrollend", 6),
+                          ("firestart", "attackfirestart", 6), ("fire", "attackfire", 5), ("tail", "attacktail", 5), ("rollstart", "attackrollstart", 5), ("roll", "attackroll", 50), ("rollend", "attackrollend", 6),
                           ("burnstart", "damagetailrunfaststart", 5), ("burn", "damagetailrunfast", 4), ("burnend", "damagetailrunend", 6), ("spinstart", "spinstart", 4), ("spin", "spin", 4),
                           ("spinend", "spinend", 4), ("down", "down", 5), ("downland", "downland", 6), ("recover", "recover", 6)],
                    pictures=[("KoopaBody", 128, 256), ("KoopaEyeBall", 32, 32), ("KoopaEyeLid.0", 32, 32), ("KoopaHair", 64, 64), ("KoopaLip", 32, 64), ("KoopaMouth", 32, 64), ("KoopaRing", 32, 32), ("KoopaShell", 64, 64)],

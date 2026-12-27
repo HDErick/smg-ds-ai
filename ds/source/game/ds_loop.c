@@ -334,7 +334,7 @@ int main(void){
             dt = 5;
             remainder = 0;
         }
-        else gx_tune(t2 - t0);
+        else { gx_near(bowser_out_there()); gx_tune(t2 - t0); }
 #ifdef SLOW
         void ds_stats_slow(uint32_t logic, uint32_t draw);
         if(!g_frame_had_load) ds_stats_slow(t1 - t0, t2 - t1);

@@ -73,6 +73,7 @@ void gx_water(int density);            // 0 = air, 1..127 = deep water that only
 void gx_frame_end(void);
 void gx_tune(uint32_t ticks);                                     // time the last frame took: moves the distance of full detail
 int gx_reach(void);                                              // and how far objects are drawn, of 256
+void gx_near(int fight);                                         // 1: full detail only close by, for a great fight in the middle of a level; 2: nothing far away
 void gx_vblank(void);                                             // call right after vblank starts
 
 // --- 2D (screen.c) ----------------------------------------------------------------------------------------------------

@@ -6,6 +6,9 @@
 #define PART_OF_BOSS 100
 #define PART_SINKS 90                    // goes down while Mario stands on it, until its switch is on
 #define PART_DEEPEST FX(260)
+#define PART_FALLS 91                    // knocked out by a meteor, so many ticks after its switch went on
+#define PART_METEOR 70                   // ticks that the meteor is seen
+#define PART_LOST 100                    // ticks of falling until it is gone
 typedef struct {
     fx along;                            // where it is on its path
     int32_t turned;                      // hundredths of a degree
@@ -82,7 +85,7 @@ static void parts_start(int first, int count){
 static v3 part_at(const MovingPart* p, const PartState* s){
     if(p->axis >= PART_OF_BOSS){ v3 at, up, front; megaleg_part(p->axis - PART_OF_BOSS, &at, &up, &front); return at; }
     v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
-    if(p->axis == PART_SINKS) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
+    if(p->axis == PART_SINKS || p->axis == PART_FALLS) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
     return p->rail >= 0 ? rail_position_at(p->rail, s->along) : at;
 }
 static bool part_is_there(const MovingPart* p, const PartState* s){
@@ -184,7 +187,7 @@ static void part_now(const MovingPart* p, const PartState* s, v3* at, v3* up, v3
     *at = V3(p->pos[0], p->pos[1], p->pos[2]);
     *up = v3_from_i16(p->up);
     *front = v3_from_i16(p->front);
-    if(p->axis == PART_SINKS){ *at = part_at(p, s); return; }
+    if(p->axis == PART_SINKS || p->axis == PART_FALLS){ *at = part_at(p, s); return; }
     if(p->rail >= 0){
         *at = rail_position_at(p->rail, s->along);
         int how = rail_get(p->rail)->args[0];
@@ -216,6 +219,13 @@ static void moving_parts_tick(void){
             int set = s->solid && !switch_on(p->start) ? part_set(i) : -1;
             if(set >= 0 && mover_carries_mario(set)) s->along = fx_min(s->along + (g_game.tick & 1), PART_DEEPEST);
             else s->along = fx_max(s->along - 1, 0);
+        } else if(p->axis == PART_FALLS){
+            if(there && g_game.scene == SCENE_PLAY && switch_on(p->start)){
+                int fallen = ++s->left - p->stop;
+                if(!fallen && s->solid){ audio_play_effect(SFX_ROCK_BREAK, 3); camera_shake(1); }
+                if(fallen > 12) s->along += FX(1) * (fallen - 12) / 3;
+                s->over = fallen > PART_LOST;
+            }
         } else if(there && g_game.scene == SCENE_PLAY && (p->start < 0 || switch_on(p->start))){
             int set = p->wait == 1 && !s->over && s->solid ? part_set(i) : -1;
             bool moves = p->wait != 1 || (set >= 0 && mover_carries_mario(set)) || (p->rail >= 0 && s->along > 0);
@@ -286,6 +296,16 @@ static void moving_parts_figures(const CameraView* view){
         if(!shape->figure || !part_is_there(p, s)) continue;
         v3 at = part_at(p, s), up, front;
         v3 d = v3_sub(at, g_game.camera.position);
+        int left = p->axis == PART_FALLS && s->left > 0 && !pass ? p->stop - s->left : -1;
+        if(left >= 0 && left < PART_METEOR){                  // comes from where Mario is climbing to, a little from the side
+            v3 top = v3_from_i16(p->up), ahead = v3_from_i16(p->front), side = v3_cross14(top, ahead);
+            if(fx_abs(v3_dot14(side, g_game.camera.front)) > fx_abs(v3_dot14(ahead, g_game.camera.front))){ v3 swap = ahead; ahead = side; side = swap; }
+            if(v3_dot14(ahead, g_game.camera.front) < 0) ahead = v3_neg(ahead);
+            v3 from = v3_direction14(v3_add(v3_add(ahead, v3_scale14(side, 12000)), v3_scale14(top, 6000)), top);
+            v3 spot = v3_add(at, v3_scale14(from, FX(70) * left));
+            Figure* m = view_sphere_visible(view, spot, FX(150)) ? extra_figure(figure_meteor, spot, top, v3_neg(from)) : NULL;
+            if(m) extra_figure_show(m);
+        }
         fx away = fx_max(fx_max(fx_abs(d.x), fx_abs(d.y)), fx_abs(d.z)) - FX(shape->reach);
         if((away < FX(4000)) != (pass == 0) || away > FX(14000) || !view_sphere_visible(view, at, FX(shape->reach))) continue;
         part_now(p, s, &at, &up, &front);

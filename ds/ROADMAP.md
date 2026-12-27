@@ -9,7 +9,7 @@ GBA software renderer.
 
 **Where it stands:** 9 of 42 galaxies with their 40 of 120 stars play much as they should. Another 32 (all but the Grand Finale)
 can be entered, walked through and left with a star, but without much of what makes them special: story, races, Boo and Spring Mario
-and many enemies are missing. Megaleg, Bowser (twice) and Bowser Jr.'s airship are in, from the original models. Riding on water, the rolling ball and the bubble are in as this port's own designs. Title, save files and unlocking are in; there is no story yet.
+and many enemies are missing. Megaleg, Bowser (all three fights) and Bowser Jr.'s airship are in, from the original models. Riding on water, the rolling ball and the bubble are in as this port's own designs. Title, save files and unlocking are in; there is no story yet.
 
 | Step | |
 |---|---|
@@ -17,7 +17,7 @@ and many enemies are missing. Megaleg, Bowser (twice) and Bowser Jr.'s airship a
 | 4: bosses, looks and speed of the galaxies that are in | done, except for checks on a real DS and by a person |
 | 5: title, save files, progression | main part done, not yet tried on a real DS |
 | 6: a converter for any galaxy, with automatic polygon reduction | works, first new galaxy in; open points under "Known limitations" |
-| 7: the way to the ending | **in progress**: every level is in and Gateway's chain of tasks works, domes 1 to 5 have their original bosses; the last fight and the story are missing |
+| 7: the way to the ending | **in progress**: every level is in and Gateway's chain of tasks works, domes 1 to 5 have their original bosses and Bowser can be fought to the end in his Galaxy Reactor; the story, the ending and the credits are missing |
 | 8: the rest of the 120 stars | **in progress**: every level is in, so are riding on water, rolling ball and bubble; the other new kinds of play are missing |
 | 9: after the ending | to do |
 | 10: title, file select and maps that look like the original's | to do, once every galaxy and star is in |
@@ -221,7 +221,13 @@ small galaxies whose objects are nearly all there come in along the way.
       leap over them, the launch star that comes once both Octoombas are gone. Flames and arches are now in Melty Molten and Galaxy Reactor as well
 - [x] Platforms, machines and objects converted from the disc were drawn inside out (their far inner walls showed instead of the near outer ones), in every
       converted galaxy; they are the right way round now
-- [ ] Bowser's Galaxy Reactor (Bowser 3), ending, credits
+- [x] Bowser's Galaxy Reactor: the **last Bowser** on his three planets (`bowser.c`). Meteors knock the stairs away behind Mario on the way up; he roars
+      and throws Mario to the first planet. There he rolls as a boulder and is stopped by a spin at his head; on the second Mario punches the
+      springy bulbs at him; the third has the glass plates over the lava again. Two hits on each, then the Grand Star. Who loses all health
+      starts at the foot of the stairs and gets back to the planet that was reached
+- [x] The planets of all three Bowser fights are round (1,500 to 1,800 triangles each, `"fine"` in `galaxies.json`), his flames are his own from the disc
+      (`KoopaFire`), and plain fireballs glow red instead of being black stones
+- [ ] After the last fight: the scenes with Peach and Bowser Jr., the ending, the credits
 
 ## 8. The rest of the 120 stars
 
@@ -362,7 +368,7 @@ objects that no level in the port uses yet (scenery included), a measure of the 
 |  | Melty Molten | `HellProminence` | 6 | 52 | 92 | enter |
 |  | Boo's Boneyard | `TeresaMario2D` | 1 | 1200 bits | 14 | enter |
 |  | Snow Cap | `SnowCapsule` | 1 | 1600 bits | 8 | enter |
-| Centre | Bowser's Galaxy Reactor | `KoopaBattleVs3` | 1 | 60 | 47 | enter |
+| Centre | Bowser's Galaxy Reactor | `KoopaBattleVs3` | 1 | 60 | 47 | boss |
 | Trials | Rolling Gizmo | `TamakoroExLv2` | 1 | green stars | 21 | own ride |
 |  | Loopdeeswoop | `SurfingLv2` | 1 | green stars | 10 | own ride |
 |  | Bubble Blast | `CubeBubbleExLv2` | 1 | green stars | 18 | own ride |
@@ -418,6 +424,10 @@ are in, the missing objects were found by looking for each object of the disc at
 - [ ] King Kaliente's second fight was played by a test build that keeps Mario on his plate and hits every coconut, up to the Grand Star. By hand nobody has
       tried it: how fast the plates sink, the flames and the arches move and how often he throws are estimates. Bowser Jr.'s ship that calls him,
       the sparks over the lava and the heat haze are missing. While he, five flames and the meteors are in view, single frames take longer than 1/60 s
+- [ ] The last Bowser was played by a test build that puts Mario where each hit is possible, planet by planet, not in one go and not by hand. Two hits on
+      each planet are this port's choice (`BOWSER_ROUND`), and so is the flight from planet to planet. The music of the other Bowser fights plays instead of
+      the final battle's, and there are no scenes. The way to the stairs was not played. During the flights and in single other frames it drops below 60 fps
+- [ ] Fireballs and Bowser's flames are the original's models only: the particles that the original adds around them (fire, smoke, sparks) are missing
 - [ ] Good Egg's King Kaliente stands in an empty basin: his pool of lava (`OtaKingMagma`) is not in
 - [ ] Koopas outside the airship (Bigmouth, Dreadnought, Dusty Dune, Sea Slide, Space Junk) have not been looked at
 
@@ -463,7 +473,7 @@ are in, the missing objects were found by looking for each object of the disc at
 - [ ] Mario's movement was never compared side by side with the original or the GBA version
 
 **Not tried on a real DS** (one flashcart tried in all): four sound effects, Rosalina and the bosses from the original models, the energy ball,
-everything of step 5, Hurry-Scurry, Flipswitch, every converted galaxy, the bosses of domes 1 to 5, water, ball and bubble
+everything of step 5, Hurry-Scurry, Flipswitch, every converted galaxy, the bosses of domes 1 to 5, the last fight, water, ball and bubble
 
 ## What each missing galaxy still needs
 
@@ -504,7 +514,7 @@ Kinds that the engine has already, but that `types` in `galaxies.json` does not 
 | Melty Molten (star there early: 2 3 6) | 37 | AudioEffectCylinder, BloomSphere, CollectTico, DinoPackunVs2, FallingSmallRock, FlagTamakoro, ForbidTriangleJumpCube, HazeCube, LavaBreakBridge, LavaBreakColumn, LavaBreakRockA, LavaBreakRockB, LavaBreakRockC, LavaBreakRockD, LavaFallDownColumnA, LavaFallDownColumnB, LavaHomeVolcanoFallingRock, LavaHomeVolcanoFlow, LavaObstacleRockHomeA, LavaObstacleRockHomeB, LavaObstacleRockShell, LavaProminenceWithoutShadow, LavaSpaceStickA, LavaSpaceStickB, LavaSparksS, Meramera, MeteorStrikeEnvironment, PlaneCollisionCube, PlaneModeCube, PowerStarAppearPoint, QuakeEffectAreaCube, SmokeEffectColorAreaCube, StarPieceFlow, StarPieceFollowGroup, StrayTico, TamakoroTutorial, TicoShop |
 | Boo's Boneyard (star there early: 1) | 10 | Banekiti, BigFanNoLeg, FlagRaceA, MorphItemNeoTeresa, PlaneModeCube, RaceRail, StarPieceFlow, TeresaRacePartsBallA, TeresaRaceSpaceStickA, TeresaRacer |
 | Snow Cap (star there early: 1) | 9 | SnowBlockA, SnowCapsulePlanet, SnowFloor, SnowMan, SnowS, SnowplowSwitch, TreasureBoxEmpty, TrickRabbitFreeRunChild, TrickRabbitFreeRunCollect |
-| Bowser's Galaxy Reactor (star there early: 1) | 23 | AssemblyBlockPartsIceB, AssemblyBlockPartsIceC, AssemblyBlockPartsIceD, AssemblyBlockPartsIceE, AssemblyBlockPartsTimerA, FlagKoopaCastle, HazeCube, Karon, KoopaBattleMapStair, KoopaBattleMapStairBig, KoopaPowerUpSwitch, KoopaRestarterVs3, KoopaSwitchKeeper, KoopaViewSwitchKeeper, KoopaVs3, LavaBreakRockD, LavaSparksS, MagnumKiller, OceanSphere, PlaneModeCube, SnowS, SpaceStickB, TwisterSanSlim |
+| Bowser's Galaxy Reactor | 20 | AssemblyBlockPartsIceB, AssemblyBlockPartsIceC, AssemblyBlockPartsIceD, AssemblyBlockPartsIceE, AssemblyBlockPartsTimerA, FlagKoopaCastle, HazeCube, Karon, KoopaPowerUpSwitch, KoopaRestarterVs3, KoopaSwitchKeeper, KoopaViewSwitchKeeper, LavaBreakRockD, LavaSparksS, MagnumKiller, OceanSphere, PlaneModeCube, SnowS, SpaceStickB, TwisterSanSlim |
 | Rolling Gizmo (star there early: 1) | 4 | BombHeiLauncher, FlagTamakoro, StarPieceMother, TamakoroTutorial |
 | Loopdeeswoop | 8 | FireworksA, FishGroupA, FishGroupB, FishGroupC, OceanRingAndFlag, PenguinCoach, RaceRail, SeaGullGroup |
 | Bubble Blast | 3 | BigBubbleCameraBox, BigBubbleMoveLimitterPlane, StarPieceFollowGroup |

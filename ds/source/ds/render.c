@@ -37,6 +37,7 @@ static const struct { const char* name; s16 cut; u8 water; } stages[] = {
 static u8* g_file;
 static const Level* g_level;
 static s32 g_cut, g_cut_least, g_reach = 256;   // g_reach: how far objects are drawn, of 256
+static int g_fight;                      // 1: full detail up to 5000 units and nothing beyond 18000, as what goes on nearby needs the polygons; 2: only the latter
 static s32 g_fine = 256;                 // how far their rounder versions are used, of 256
 #ifndef REACH_LEAST
 #define REACH_LEAST 156          // 3200 units, the original range
@@ -756,7 +757,7 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
     const Chunk* first = (const Chunk*)(g_file + g_level->part[far].chunks);
     const Chunk *c = first, *end = first + g_level->chunk_n[far], *inside = first;
     int count = 0;
-    s32 cut = g_cut;
+    s32 cut = g_fight == 1 && g_cut > 5000 >> g_shift ? 5000 >> g_shift : g_cut, far_most = g_fight ? 18000 >> g_shift : 1 << 28;
     s32 fx = g_front.x >> 2, fy = g_front.y >> 2, fz = g_front.z >> 2, afx = abs(fx), afy = abs(fy), afz = abs(fz);
     s32 rx = g_right.x >> 2, ry = g_right.y >> 2, rz = g_right.z >> 2, arx = abs(rx), ary = abs(ry), arz = abs(rz);
     s32 ux = g_up.x >> 2, uy = g_up.y >> 2, uz = g_up.z >> 2, aux = abs(ux), auy = abs(uy), auz = abs(uz);
@@ -764,7 +765,7 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
     while (c < end) {
         s32 mx = c->middle[0] - ox, my = c->middle[1] - oy, mz = c->middle[2] - oz, ex = c->half[0], ey = c->half[1], e3 = c->half[2];
         s32 z = (fx * mx + fy * my + fz * mz) >> 10, ez = (afx * ex + afy * ey + afz * e3) >> 10;
-        if (z + ez < 0 || (far ? z + ez < cut : z - ez > cut)) { c = first + c->skip; continue; }
+        if (z + ez < 0 || (far ? z + ez < cut || z - ez > far_most : z - ez > cut)) { c = first + c->skip; continue; }
         if (c >= inside) {               // the sides of the view: how far off its middle line, against its width at that depth
             s32 off = abs(rx * mx + ry * my + rz * mz) >> 10, slack = ((arx * ex + ary * ey + arz * e3) >> 10) + (ez * tan_x >> 10) + 2;
             s32 wide = z * tan_x >> 10;
@@ -910,6 +911,7 @@ void gx_tune(uint32_t ticks) {
 }
 
 int gx_reach(void) { return g_reach; }
+void gx_near(int fight) { g_fight = fight; }
 int gx_fine(void) { return g_fine; }
 
 void gx_init(void) {
