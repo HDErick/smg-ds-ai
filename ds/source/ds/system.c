@@ -26,6 +26,7 @@ static void text_on(void) {
     static PrintConsole con;
     videoSetModeSub(MODE_0_2D);
     vramSetBankH(VRAM_H_SUB_BG);
+    REG_MASTER_BRIGHT_SUB = 0;
     consoleInit(&con, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
     g_text_on = true;
 }
@@ -36,6 +37,7 @@ void ds_step(const char* name) {
     else if (g_text_on && !g_dead) { g_text_on = false; g_taken = true; }
 }
 void ds_started(void) { if (g_starting) { g_starting = g_text_on = false; g_taken = true; } }
+void ds_screen_lost(void) { g_taken = true; }
 bool ds_screen_taken(void) { bool t = g_taken; g_taken = false; return t; }
 
 static int watch(void* unused) {
@@ -231,7 +233,10 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
     if (logic + draw > worst) worst = logic + draw;
     if (g_stat_polys > polys) polys = g_stat_polys;
     if (g_stat_verts > verts) verts = g_stat_verts;
-    if (frames < 32) return NULL;
+#ifndef STATS_EVERY
+#define STATS_EVERY 32      // writing the report costs a few frames itself
+#endif
+    if (frames < STATS_EVERY) return NULL;
     struct mallinfo mi = mallinfo();
     char* t = text;
     t += siprintf(t, "frame %lu  logic %lu  draw %lu  worst %lu us\n", timerTicks2usec(sum_total / frames),
@@ -242,7 +247,13 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
 #define STEP(n) ((g_stat_parts[(n) + 1] - g_stat_parts[n]) / 33 / frames)
     t += siprintf(t, "collect %ld of %ld send %ld fig %ld\n", PART(8), STEP(2), STEP(3), STEP(1));
     t += siprintf(t, "view %ld gx %ld pose %ld mesh %ld stack %ld\n", STEP(0), STEP(4), PART(6), PART(7), stack_used());
-    t += siprintf(t, "Mario %ld %ld %ld  action %d\n", pos[0], pos[1], pos[2], action);
+    t += siprintf(t, "Mario %ld %ld %ld  action %d", pos[0], pos[1], pos[2], action);
+    extern u32 g_stat_full;
+    t += siprintf(t, "  full %lu\n", g_stat_full);
+#ifdef TEST_NOTE
+    extern char g_test_note[];            // test aid: text from a TEST_TICK
+    t += siprintf(t, "%s", g_test_note);
+#endif
 #ifdef CARD_TEST
     extern u32 g_card_commands, g_card_sectors, g_start_ticks, g_start_pages, g_start_commands, g_start_sectors;
     static u32 commands, sectors;

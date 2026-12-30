@@ -192,6 +192,7 @@ static void mega_hit(Actor* a, v3 at){
     memset(g_mega.bill, 0, sizeof g_mega.bill);
     g_mega.reload = 200;
     if(a->health >= MEGA_HITS) actor_set_state(a, MEGA_ENDS, -1);
+    else if(a->health == 1) audio_play_music(MUSIC_BOSS_02_B);
 }
 static void mega_bills(Actor* a){
     v3 mario = g_game.player.figure.position;
@@ -238,7 +239,7 @@ static void megaleg_think(Actor* a){
     switch(a->state){
     case MEGA_AWAY: {
         if(!p->on_ground || v3_length_exact(v3_sub(p->figure.position, mega_planet)) > FX(2900)) return;
-        audio_play_music(MUSIC_MBGM_BOSS_04);
+        audio_play_music(MUSIC_BOSS_02_A);
         boss_restart_here(10, 2);
         g_mega.foot = g_mega.last = -1;
         g_mega.up = V3(0, 0, N14_ONE);
@@ -335,6 +336,6 @@ static void megaleg_figures(const CameraView* view){
     for(int i = 0; i < MEGA_BILLS; i++){
         if(!g_mega.bill[i].age || !view_sphere_visible(view, g_mega.bill[i].at, FX(120))) continue;
         Figure* f = extra_figure(figure_homingkiller, g_mega.bill[i].at, v3_direction14(v3_sub(g_mega.bill[i].at, g_mega.middle), g_mega.up), g_mega.bill[i].way);
-        if(f) extra_figure_show(f);
+        if(f){ extra_figure_show(f); fire_at(FIRE_SMOKE, f->position, v3_scale14(g_mega.bill[i].way, V16(18)), f->basis_up, f->basis_front, 64); }
     }
 }

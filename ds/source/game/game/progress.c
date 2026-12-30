@@ -232,7 +232,7 @@ static void progress_tick(void){
 }
 
 // --- save files ------------------------------------------------------------------------------------------------------------
-enum { OPTION_NO_MUSIC = 1, OPTION_NO_SOUND = 2, OPTION_CAMERA = 4 };
+enum { OPTION_NO_MUSIC = 1, OPTION_NO_SOUND = 2, OPTION_CAMERA = 4, OPTION_LUIGI = 16 };
 #define DEFAULT_LIVES 4
 
 static void progress_open(int file){
@@ -255,6 +255,8 @@ static void progress_open(int file){
     if(!(g_debug_options & DEBUG_MUSIC)) audio_stop_music();
     else if(silent) audio_play_stage_music(game_stage_music());
     camera_set_zoom(&g_game.camera, g_save.options / OPTION_CAMERA % CAMERA_ZOOM_COUNT);
+    g_luigi = g_save.options & OPTION_LUIGI;
+    gx_player(g_luigi);
     g_notice_until = 0;
     hud_reset_counters(&g_game);
 }
@@ -267,7 +269,7 @@ static void progress_store(void){
     g_save.star_bits = g_game.star_bits;
     g_save.coins = g_game.coins;
     g_save.options = (uint8_t)((g_debug_options & DEBUG_MUSIC ? 0 : OPTION_NO_MUSIC) | (g_debug_options & DEBUG_SOUND ? 0 : OPTION_NO_SOUND) |
-                               g_game.camera_zoom * OPTION_CAMERA);
+                               g_game.camera_zoom * OPTION_CAMERA | (g_luigi ? OPTION_LUIGI : 0));
     save_store(g_save_index, &g_save);
 }
 // Written when a star is new and at every level change
@@ -277,6 +279,7 @@ static void progress_store_when_due(void){
     stars = g_game.stars_total;
     progress_store();
 }
+static void progress_missed(void){ if(g_save.misses < 9999) g_save.misses++; }
 static void progress_close(void){                           // back to the title
     progress_store();
     g_save_index = -1;

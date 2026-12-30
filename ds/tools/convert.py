@@ -1,8 +1,9 @@
 """Converts levels from a locally built smg-gba ROM into DS display lists, 4bpp textures and a culling tree.
 usage: convert.py <galaxy.gba> <symbols from nm> <output dir> <light tool> [stages]
-Levels that are not in the GBA ROM come from build/galaxies, where galaxy.py puts them."""
-import array, collections, os, struct, sys, zlib
-import light
+Levels that are not in the GBA ROM come from build/galaxies, where galaxy.py puts them, and the Observatory with its new
+entrances from entrances.py."""
+import array, collections, functools, json, os, struct, subprocess, sys, zlib
+import light, room
 
 STAGES = "observatory honeyhive goodegg honeyhive_tower beachbowl freezeflame buoybase deepdark gustygarden astrodome".split()
 # See-through textures laid over plain ground that the source data leaves out: {texture: what to put under it}
@@ -19,7 +20,7 @@ WATER_TINT = 0.08, 0.42, 0.65
 
 
 # How many triangles a level may get more: these fill the memory or the frame already
-MORE = {"goodegg": 0.15, "freezeflame": 0.2, "buoybase": 0.0}
+MORE = {"observatory": 0.1, "goodegg": 0.15, "freezeflame": 0.2, "buoybase": 0.0}
 
 
 def single(v): return struct.unpack("f", struct.pack("f", v))[0]          # rounds as the asset compiler does
@@ -73,11 +74,94 @@ def read_png(path):
     return out, w, h
 
 
+@functools.lru_cache(None)
+def recipes():
+    """How the pictures of the GBA version's levels are made from the disc's: {file: (sources, recipe)}"""
+    import textures                                              # of tools/asset_construction
+    from common import Dump, read_pak
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."); pak = read_pak(os.path.join(root, "asset_construction", "textures", "textures.pak"))
+    meta = json.loads(pak["meta.json"]); table = [list(s) for s in meta["sources"]]
+    for s in table: s[4] = 0                                     # the full size, not one of the smaller copies kept for the distance
+    disc = os.environ.get("DISC") or os.path.join(root, "build", "orig", "files")
+    return textures, textures.Sources(Dump(disc), table, disc, root, {}), {f["path"]: i["pred"] for i in meta["images"] for f in i["files"]}
+
+
+SHARP, FINEST = 128, 2.5      # the largest picture; units of the world that a texel should not get smaller than (Mario is 155 tall)
+
+
 class Textures:
-    """Pictures of 32x32 in 15 colours, made from the ones the level was built from"""
-    def __init__(self, folder):
+    """The level's pictures. The ones it was built from have 32x32; sharp() gets them anew from the disc, share_out() gives each its size"""
+    def __init__(self, folder, name, made):
         self.folder, self.pictures, self.ids, self.texels, self.palettes = folder, {}, {}, bytearray(), bytearray()
-        self.fill, self.gain = {}, {}
+        self.fill, self.gain, self.name, self.made, self.near = {}, {}, name, made, {}
+        halves = os.path.join(made, "sharp", "halves.json"); self.halves = json.load(open(halves)) if os.path.exists(halves) else {}
+
+    def sharp(self, name):
+        """(width, height, which ways the picture is only half of a mirrored one, colours with opacity), rows as the hardware counts them"""
+        half = self.halves.get(name)
+        if half is not None:
+            px, w, h = read_png(os.path.join(self.made, "sharp", name + ".png"))
+            if not half[1]: px = [p for y in reversed(range(h)) for p in px[y * w:(y + 1) * w]]       # see Surface.full in galaxy.py
+            return w, h, tuple(half), px
+        base, bw, bh = read_png(os.path.join(self.folder, name + ".png")); up = lambda px, w, h: [p for y in reversed(range(h)) for p in px[y * w:(y + 1) * w]]
+        textures, sources, recipe = recipes() if self.name in STAGES else (None, None, {}); how = recipe.get("assets/stages/%s/%s.png" % (self.name, name))
+        if not how or how["op"] not in ("box", "vlerp"): return bw, bh, (False, False), up(base, bw, bh)
+        size = []
+        for n, b in zip(sources.texture(how["src"])[:2], (bw, bh)):
+            while b < n and b < SHARP: b *= 2
+            size.append(b)
+        w, h = size
+        see = {p[3] >= 128 for p in base}
+        if (w, h) == (bw, bh) or see == {False}: return bw, bh, (False, False), up(base, bw, bh)       # see-through all over stays that way
+        raw = textures.predict(sources, how, w, h); px = [tuple(raw[i:i + 4]) for i in range(0, len(raw), 4)]; fx, fy = w // bw, h // bh
+        if see == {True}: px = [(*p[:3], 255) for p in px]
+        for y in range(bh):                                      # what was changed by hand in the small picture is changed here too
+            for x in range(bw):
+                at = [(y * fy + j) * w + x * fx + i for j in range(fy) for i in range(fx)]; solid = [px[i] for i in at if px[i][3] >= 128]; want = base[y * bw + x]
+                if not solid or want[3] < 128: continue
+                off = [want[k] - sum(p[k] for p in solid) / len(solid) for k in range(3)]
+                if max(map(abs, off)) > 3:
+                    for i in at: px[i] = (*(min(max(round(c + d), 0), 255) for c, d in zip(px[i], off)), px[i][3])
+        return w, h, (False, False), up(px, w, h)
+
+    def share_out(self, mesh, tool, scratch, room):
+        """Chooses size and colours of every picture near by (pictures.c), from how much of it there is"""
+        seen = collections.defaultdict(lambda: [0.0, 0.0, None])
+        for f, area in zip(mesh.faces, mesh.sizes):
+            if f[6] == "core:unlit": continue
+            uv = [c[1:] for c in f[4]]; s = seen[f[5]]; s[0] += area
+            s[1] += abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1])) / 2 / 512 ** 2
+            box = [g(c[k] for c in uv) for g in (min, max) for k in (0, 1)]; s[2] = box if s[2] is None else [g(a, b) for g, a, b in zip((min, min, max, max), s[2], box)]
+        names, blob, shapes = sorted(seen), b"", {}
+        for name in names:
+            area, repeats, box = seen[name]; w, h, half, px = self.sharp(name); gain = self.gain.get(name, 1.0)
+            if name in self.fill:
+                ow, oh, _, under = self.sharp(self.fill[name]); px = [p if p[3] >= 128 else (*under[(i // w) * oh // h * ow + (i % w) * ow // w][:3], 255) for i, p in enumerate(px)]
+            long = (area / repeats) ** 0.5 if repeats > 1e-9 else 1e9; most = []; shift = []
+            for k, n in enumerate((w, h)):                       # whole repeats less, so that the numbers stay small
+                off = round((box[k] + box[k + 2]) / 2 / 512) * 512; reach = max(abs(box[k] - off), abs(box[k + 2] - off), 1); shift.append(off); twice = 2 if half[k] else 1
+                while n > 8 and (reach * n * twice / 32 > 32700 or n * twice / 2 * FINEST >= long): n //= 2
+                most.append(n)
+            blob += struct.pack("<6if", w, h, *most, 64, 2, area ** 0.6 * 1e-3) + bytes(v for p in px for v in (*(min(255, round(c * gain)) for c in p[:3]), p[3])); shapes[name] = half, shift, any(p[3] < 128 for p in px)
+        with open(scratch + ".in", "wb") as f: f.write(struct.pack("<2i", len(names), room) + blob)
+        subprocess.check_call([tool, scratch + ".in", scratch + ".out"]); self.near, at, error, sizes = {}, 0, 0.0, collections.Counter()
+        with open(scratch + ".out", "rb") as f: b = f.read()
+        os.remove(scratch + ".in"); os.remove(scratch + ".out")
+        for name in names:
+            w, h, bits, many, off = struct.unpack_from("<4if", b, at); cols = struct.unpack_from("<16H", b, at + 20); at += 52; (x, y), shift, holes = shapes[name]
+            param = len(self.texels) >> 3 | 3 << 16 | x << 18 | y << 19 | (w.bit_length() - 4) << 20 | (h.bit_length() - 4) << 23 | (2 if bits == 2 else 3) << 26
+            self.texels += b[at:at + many]; at += many; self.near[name] = [param, self.own_palette(cols, bits), cols, None, bits, (w * (2 if x else 1), h * (2 if y else 1)), shift, holes]; error += off; sizes["%dx%dx%d" % (w, h, 1 << bits)] += 1
+        print("%s: %d pictures in %d of %d KB: %s" % (self.name, len(names), len(self.texels) >> 10, room >> 10, ", ".join("%d of %s" % (n, s) for s, n in sizes.most_common())), flush=True)
+
+    def own_palette(self, cols, bits):
+        """PLTT_BASE counts in eight bytes for four colours, else in sixteen"""
+        at = len(self.palettes); self.palettes += struct.pack("<%dH" % (8 if bits == 2 else 16), *cols[:4 if bits == 2 else 16], *(0,) * (4 if bits == 2 else 0)); return at >> (3 if bits == 2 else 4)
+
+    def get_near(self, name, alpha, water):
+        """As get(), and how to lay it: texels of a whole repeat, what to take off the coordinates first"""
+        t = self.near[name]
+        if water and t[3] is None: t[3] = self.own_palette([colour15([v / 31 + 0.18 * (tint - v / 31) for v, tint in zip(self.rgb(c), WATER_TINT)]) for c in t[2]], t[4])
+        return t[0] | (alpha and t[7]) << 29, t[3] if water else t[1], t[5], t[6]
 
     def picture(self, name):
         """32x32 colours 0-1, None = hole; bottom row first, as the level's coordinates count"""
@@ -362,8 +446,6 @@ def convert_mesh(m, textures, means, scrolls):
             if missions == 63: missions = 0       # all of them
             if flags & 4:
                 speed = struct.unpack_from("<2h", rom, base + h["ts"] + 4 * n)
-                if speed not in scrolls: scrolls.append(speed)
-                kind = scrolls.index(speed) + 1
             if flags & 8 and missions == 2: kind |= GLASS
             wet = bool(flags & 1) and tinted
             shine = [corner_light(m.light[c], means.get(picture), textures.gain.get(picture, 1.0), ":unlit" in (material or "")) for c in classes]
@@ -371,9 +453,14 @@ def convert_mesh(m, textures, means, scrolls):
                 flat = textures.average(picture, wet)
                 face = 0, 0, [(p, 0, 0, colour15([a * b for a, b in zip(s, flat)])) for (p, _, _), s in zip(corners, shine)]
             else:
-                param, pal = textures.get(picture, bool(flags & 8), wet, far)
+                if far: (param, pal), (wide, high), off = textures.get(picture, bool(flags & 8), wet, True), (16, 16), (0, 0)
+                else: param, pal, (wide, high), off = textures.get_near(picture, bool(flags & 8), wet)
+                if flags & 4:
+                    speed = speed[0] * wide // 32, speed[1] * high // 32
+                    if speed not in scrolls: scrolls.append(speed)
+                    kind = kind & GLASS | scrolls.index(speed) + 1
                 if kind & 7: param |= 1 << 30     # texture coordinates go through the texture matrix
-                face = param, pal, [(p, u >> far, w >> far, colour15(s)) for (p, u, w), s in zip(corners, shine)]
+                face = param, pal, [(p, (u - off[0]) * wide // 32, (w - off[1]) * high // 32, colour15(s)) for (p, u, w), s in zip(corners, shine)]
             groups[kind, missions].append(face)
         for (kind, missions), faces in sorted(groups.items()):
             start = len(lists.words); sent += emit(lists, faces, m.pts); lists.flush(); drawn += len(faces)
@@ -432,11 +519,11 @@ def light_means(m, textures):
 def main():
     rom = open(sys.argv[1], "rb").read()
     sym = {p[2]: int(p[0], 16) - GAME_BASE for p in map(str.split, open(sys.argv[2])) if len(p) == 3}
-    out, tool = sys.argv[3], sys.argv[4]; os.makedirs(out, exist_ok=True)
+    out, tool = sys.argv[3], sys.argv[4]; pictures = os.path.join(os.path.dirname(tool), "pictures"); os.makedirs(out, exist_ok=True)
     for name in sys.argv[5:] or STAGES:
-        own = name not in STAGES; made = os.path.join(os.environ.get("G") or os.path.join(os.path.dirname(sys.argv[2]), "galaxies"), name)          # by galaxy.py
+        own = name not in STAGES or name == "observatory"; made = os.path.join(os.environ.get("G") or os.path.join(os.path.dirname(sys.argv[2]), "galaxies"), name)          # by galaxy.py
         folder = os.path.join(made, "assets", "stages", name) if own else os.path.join(os.path.dirname(sys.argv[1]), "constructed", "assets", "stages", name)
-        textures, scrolls = Textures(folder), []
+        textures, scrolls = Textures(folder, name, made), []
         if own:
             blobs = [os.path.join(made, "bin", "stage_%s%s.bin" % (name, end)) for end in ("", "_far")]
             near, far = [Mesh(open(b, "rb").read(), 0, folder, name + end, end != "") if os.path.exists(b) else None for b, end in zip(blobs, ("", "_far"))]
@@ -444,17 +531,19 @@ def main():
             near = Mesh(rom, sym["stage_" + name], folder, name, False)
             far = Mesh(rom, sym["stage_%s_far" % name], folder, name + "_far", True) if "stage_%s_far" % name in sym else None
         for over, under in FILL.get(name, {}).items(): textures.fill[near.names[over]] = near.names[under]
-        source = light.stored(os.path.join(made, "light.bin")) if own else light.sources(name)
+        source = (light.stored(os.path.join(made, "light.bin")) if own else []) + (light.sources(name) if name in STAGES else [])
         for m in (near, far):
             if m: m.fit(tool, os.path.join(out, "light_" + name), source)
         means = light_means(near, textures)
-        if not own:                 # reduce.c keeps corners where the light changes, so those are fine as they are
+        if name in STAGES:          # reduce.c keeps corners where the light changes, so those are fine as they are
             near.refine(int(len(near.faces) * MORE.get(name, 0.3)), means)
             near.fit(tool, os.path.join(out, "light_" + name), source); means = light_means(near, textures)
+        afar = 128 * len({f[5] for f in far.faces}) if far else 0                                   # what the smaller pictures of the distance take
+        textures.share_out(near, pictures, os.path.join(out, "pictures_" + name), room.for_level(name) - afar)
         near_parts, drawn, sent = convert_mesh(near, textures, means, scrolls)
         far_parts = convert_mesh(far, textures, means, scrolls)[0] if far else [b""] * 4
         if len(scrolls) > 4: sys.exit("too many scrolling speeds")
-        if len(textures.texels) > 0x20000 or len(textures.palettes) > 0xF000: sys.exit("%s: textures too large" % name)
+        if len(textures.texels) > room.for_level(name) or len(textures.palettes) > room.OBJECT_PALETTES_AT: sys.exit("%s: textures too large" % name)
         parts = near_parts + far_parts + [bytes(textures.palettes), bytes(textures.texels)]
         at, offsets = 128, []
         for p in parts: offsets.append(at); at += len(p)
@@ -465,7 +554,7 @@ def main():
         lit = sum(s for m, s in zip(near.classes, near.sizes) if all(near.light[c][3] > 0 for c in m)) / (sum(near.sizes) or 1)
         print("%-16s %5d tris, %4.2f vertices each, geometry %4d KB, segments %d+%d, textures %3d = %3d KB VRAM, palettes %d KB, scroll %s, %d%% lit" % (
             name, drawn, sent / drawn, sum(map(len, near_parts + far_parts)) >> 10, len(near_parts[2]) // 8, len(far_parts[2]) // 8,
-            len(textures.ids), len(textures.texels) >> 10, len(textures.palettes) >> 10, scrolls, 100 * lit), flush=True)
+            len(textures.ids) + len(textures.near), len(textures.texels) >> 10, len(textures.palettes) >> 10, scrolls, 100 * lit), flush=True)
 
 
 main()

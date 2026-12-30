@@ -1,16 +1,15 @@
 """Lists the levels made by galaxy.py in the game's tables: their data and names, the pictures of those names, the opening
 flights, and the new objects. The GBA build's own tables are copied and get longer.
 usage: tables.py <project folder> <build folder> <symbols of the GBA build> [disc folder]     writes <build folder>/gen/"""
-import json, os, re, struct, sys
+import json, math, os, re, struct, sys
 
 ROOT, OUT = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
 import ui_lyt                                                                                # noqa: E402
 from common import Dump                                                                      # noqa: E402
-import shapes                                                                                # noqa: E402
-from galaxy import ORIG, settings                                                            # noqa: E402
+from galaxy import ORIG, bring_near, settings                                                          # noqa: E402
 from stages_galaxy import Galaxy                                                             # noqa: E402
-from ui_art import SHAPES, UI, ArtList, index_px, name_plate, only, pieces_loose, pieces_strict, tiles_of, unit_cols   # noqa: E402
+from ui_art import SHAPES, UI, ArtList, hide, index_px, name_plate, only, pieces_loose, pieces_strict, quant_cols, tiles_of, unit_cols   # noqa: E402
 from ui_data import Context                                                                  # noqa: E402
 from ui_headers_anim import CameraAnim, arc_find_name, cam_samples                           # noqa: E402
 
@@ -129,33 +128,68 @@ def facing(t):
 def moving_parts(names, first_stage):
     """The platforms of all new levels as C tables, from what galaxy.py found"""
     out = ["typedef struct { const uint8_t* figure; uint16_t first, count, attribute; int16_t reach, lo[3], hi[3]; uint8_t size; } PartShape;",
-           "typedef struct { int32_t pos[3]; int16_t up[3], front[3], shape, rail, turn, angle, stop, appear, start; uint8_t axis, again, wait, missions; } MovingPart;"]
-    solid, shapes, places, firsts = [], [], [], [0]
+           "typedef struct { int32_t pos[3]; int16_t up[3], front[3], shape, rail, turn, angle, stop, appear, start, second; uint8_t axis, again, wait, missions; } MovingPart;"]
+    solid, owns, shapes, places, firsts = [], [], [], [], [0]          # owns: attributes that single triangles have beside those of the whole
     for name in names:
         with open(os.path.join(OUT, name, "movers.json")) as f: found = json.load(f)
         for p in found["places"]:
             row = "    { { %d, %d, %d }, { %d, %d, %d }, { %d, %d, %d }, " % (*p["pos"], *p["up"], *p["front"])
-            places.append(row + ", ".join(str(v) for v in (p["shape"] + len(shapes), p["rail"], p["turn"], p["angle"], p["stop"], p["appear"], p["start"], p["axis"], p["again"], p["wait"], p["missions"])) + " },")
+            places.append(row + ", ".join(str(v) for v in (p["shape"] + len(shapes), p["rail"], p["turn"], p["angle"], p["stop"], p["appear"], p["start"], p.get("second", -1), p["axis"], p["again"], p["wait"], p["missions"])) + " },")
         for w in found["shapes"]:
-            shapes.append("    { %s, %d, %d, %d, %d, { %d, %d, %d }, { %d, %d, %d }, %d }," % ("figure_" + w["figure"] if w["figure"] else "0", len(solid), len(w["solid"]), w["attribute"], w["reach"], *(f([t[a + 3 * k] for t in w["solid"] for k in range(3)] or [0]) for f in (min, max) for a in range(3)), w["size"])); solid += w["solid"]
+            shapes.append("    { %s, %d, %d, %d, %d, { %d, %d, %d }, { %d, %d, %d }, %d }," % ("figure_" + w["figure"] if w["figure"] else "0", len(solid), len(w["solid"]), w["attribute"], w["reach"], *(f([t[a + 3 * k] for t in w["solid"] for k in range(3)] or [0]) for f in (min, max) for a in range(3)), w["size"])); solid += w["solid"]; owns += w.get("own", [0] * len(w["solid"]))
         firsts.append(len(places))
         if len(found["shapes"]) > 24: sys.exit("%s has more shapes of moving platforms than PART_SHAPES in moving_parts.c" % name)
     if len(solid) > 65535: sys.exit("too many solid triangles in the platforms that move")
     out += ["#define PART_STAGE_FIRST %d" % first_stage, "#define PARTS_MOST %d" % max(b - a for a, b in zip(firsts, firsts[1:])), "static const int16_t part_solid[][9] = {"]
-    out += ["    { %s }," % ", ".join(map(str, t)) for t in solid] + ["};", "static const int16_t part_facing[][3] = {"] + ["    { %d, %d, %d }," % tuple(facing(t)) for t in solid] + ["};", "static const PartShape part_shapes[] = {"] + shapes + ["};", "static const MovingPart moving_parts[] = {"]
+    out += ["    { %s }," % ", ".join(map(str, t)) for t in solid] + ["};", "static const int16_t part_facing[][4] = {"] + ["    { %d, %d, %d, %d }," % (*facing(t), own) for t, own in zip(solid, owns)] + ["};", "static const PartShape part_shapes[] = {"] + shapes + ["};", "static const MovingPart moving_parts[] = {"]
     return "\n".join(out + places + ["};", "static const uint16_t part_first[] = { %s };" % ", ".join(map(str, firsts))]) + "\n"
 
 
-def ride_courses(levels, first_stage):
-    """Our own water courses (shapes.py) for rides.c, in the game's directions: (-x, z, y)"""
-    points, rows = [], []
+RING_STEP, RING_HALF, RING_WIDE = 400.0, 1200.0, 12        # units from row to row of a ring of water; half its width where a point of its path says 12
+
+
+def along(rail):
+    """The path of a rail as closely spaced points: (place, how far from the start, width)"""
+    points, out, far = rail["points"], [], 0.0; pairs = list(zip(points, points[1:] + points[:1]))[:None if rail["closed"] == "CLOSE" else -1]
+    for a, b in pairs:
+        w = [p["args"][1] if p["args"][1] >= 0 else RING_WIDE for p in (a, b)]
+        for k in range(65):
+            t = k / 64; u = 1 - t; p = [u ** 3 * h + 3 * u * u * t * i + 3 * u * t * t * j + t ** 3 * l for h, i, j, l in zip(a["pos"], a["ctrl_out"], b["ctrl_in"], b["pos"])]
+            if out: far += math.dist(out[-1][0], p)
+            if k or not out: out.append((p, far, w[0] + (w[1] - w[0]) * t))
+    return out
+
+
+def rings(levels, first_stage, dump):
+    """The rings of water that rays swim in, and the races on them, for rides.c, in the game's directions: (-x, z, y)"""
+    points, rows, ways, spots = [], [], [], []
+    names = {"start": "\u30b9\u30bf\u30fc\u30c8\u4f4d\u7f6e\uff08\u30b5\u30fc\u30d5\u30a3\u30f3\uff09", "warp": "\u30ef\u30fc\u30d7\u4f4d\u7f6e\uff08\u30b5\u30fc\u30d5\u30a3\u30f3\uff09",
+             "after": "\u30ec\u30fc\u30b9\u7d42\u4e86\u5f8c\u4f4d\u7f6e", "coach": "\u30b3\u30fc\u30c1\u30ec\u30fc\u30b9\u7d42\u4e86\u5f8c\u4f4d\u7f6e"}      # places that the disc has names for
     for i, what in enumerate(levels.values()):
-        for own in what.get("own", ()):
-            if own["shape"] not in shapes.COURSES: continue
-            x, y, z = own["at"]; rows.append("    { %d, %d, { %d, %d, %d } }," % (first_stage + i, len(points), -x, z, y))
-            points += ["    { %d, %d, %d }," % (round(-p[0]), round(p[2]), round(p[1])) for p in shapes.course(own["shape"])]
-    return "\n".join(["#define RIDE_POINTS %d" % shapes.COURSE_POINTS, "typedef struct { int16_t stage; uint16_t first; int32_t at[3]; } RideCourse;", "static const RideCourse ride_courses[] = {"] + rows +
-                     ["};", "static const int16_t ride_points[][3] = {"] + points + ["};"]) + "\n"
+        if "SurfRay" not in what.get("rides", ()): continue
+        data = bring_near(Galaxy(dump, what["galaxy"]).build(), what); spot = {}
+        for o in data["objects"]:
+            if o["name"] != "GeneralPos": continue
+            rx, ry = (math.radians(v) for v in o["world"]["rot"][:2]); x, y, z = math.cos(rx) * math.sin(ry), -math.sin(rx), math.cos(rx) * math.cos(ry); a = math.radians(o["world"]["rot"][2])
+            front = (math.cos(a) * x - math.sin(a) * y, math.sin(a) * x + math.cos(a) * y, z); p = o["world"]["pos"]
+            spot.update({k: "{ { %d, %d, %d }, { %d, %d, %d } }" % (-p[0], p[2], p[1], *(round(16384 * v) for v in (-front[0], front[2], front[1]))) for k, n in names.items() if n in o["fields"].values()})
+        spots.append("    { %d, %d, %s }," % (first_stage + i, what.get("limit", 0), ", ".join(".%s = %s" % s for s in sorted(spot.items()))))
+        for o in data["objects"]:
+            if o["name"] not in ("OceanRing", "OceanRingAndFlag"): continue
+            rail = data["rails"][o["rail"]]; fine = along(rail); closed = rail["closed"] == "CLOSE"; n = round(fine[-1][1] / RING_STEP); at, path = 0, []
+            for k in range(n + (not closed)):
+                while at < len(fine) - 2 and fine[at + 1][1] < k * fine[-1][1] / n: at += 1
+                (p, d, w), (q, e, v) = fine[at:at + 2]; t = min(1.0, (k * fine[-1][1] / n - d) / (e - d) if e > d else 0.0); path.append([x + (y - x) * t for x, y in zip(p, q)] + [RING_HALF * (w + (v - w) * t) / RING_WIDE])
+            middle = [round((min(p[a] for p in path) + max(p[a] for p in path)) / 2) for a in range(3)]
+            for w in data["rails"]:                                                      # the race on it: from its first row to its last, one way or the other
+                if w["args"][0] not in (3, 4) or w["closed"] == "CLOSE" or not closed: continue
+                near = lambda p: min(range(n), key=lambda k: math.dist(path[k][:3], p)); a, b, c = (near(w["points"][k]["pos"]) for k in (0, 1, -1)); way = 1 if (b - a) % n < n / 2 else -1
+                ways.append("    { %d, %d, %d, %d }," % (len(rows), a, (c - a) * way % n, way))
+            rows.append("    { %d, %d, %d, %d, %d, { %d, %d, %d } }," % (first_stage + i, len(points), len(path), closed, o["args"][0], -middle[0], middle[2], middle[1]))
+            points += ["    { %d, %d, %d, %d }," % (round(middle[0] - p[0]), round(p[2] - middle[2]), round(p[1] - middle[1]), round(p[3])) for p in path]
+    return "\n".join(["#define RING_STEP %d" % RING_STEP, "typedef struct { int16_t stage; uint16_t first, count; int16_t closed, kind; int32_t at[3]; } RingCourse;", "static const RingCourse ring_courses[] = {"] + rows +
+                     ["};", "typedef struct { int16_t course, start, rows, way; } RingRace;", "static const RingRace ring_races[] = {"] + ways + ["};",
+                      "typedef struct { int32_t at[3]; int16_t front[3]; } SurfSpot;", "typedef struct { int16_t stage, limit; SurfSpot after, coach, start, warp; } SurfPlaces;", "static const SurfPlaces surf_places[] = {"] + spots + ["};", "static const int16_t ring_points[][4] = {"] + points + ["};"]) + "\n"
 
 
 def figure(folder, path, name):
@@ -226,7 +260,7 @@ def main():
         rows["missions"].append("[GALAXY_%s] = %s," % (up, numbers("MISSION_" + k for k in kinds)))
         rows["names"].append("[GALAXY_%s] = SS_ART_G_%s," % (up, up)); rows["scenarios"].append("[GALAXY_%s] = SS_ART_S_%s_1," % (up, up))
         more = "".join(", .%s = %s" % kv for kv in what.get("hooks", {}).items())
-        rows["hooks"].append("static const LevelHooks level_%s = {.galaxy_stage = STAGE_%s, .load_before_actors = dyncol_clear, .before_actors = new_objects_solid%s};" % (name, up, more))
+        rows["hooks"].append("static const LevelHooks level_%s = {.galaxy_stage = STAGE_%s, .load_before_actors = dyncol_clear, .actor_init = garden_init, .actor_spawned = honey_actor_spawned, .actor_think = garden_think, .actor_figure = garden_figure, .before_actors = new_objects_solid, .after_actors = garden_after%s};" % (name, up, more))
         rows["levels"].append("[STAGE_%s] = &level_%s," % (up, name)); rows["render"].append('{"%s", %d, %d},' % (name, what.get("cut", 3500), what.get("water", 31)))
         c_text = lambda s: '"%s"' % s.replace("\\", "").replace('"', '\\"')
         rows["debug"].append(" [STAGE_%s] = %s,\n" % (up, c_text(title))); rows["titles"].append(" [STAGE_%s] = %s,\n" % (up, numbers(map(c_text, titles))))
@@ -238,10 +272,23 @@ def main():
             rows["intros"].append("    { STAGE_%s, %d, 0, %d, %d, %d },\n" % (up, m, anim.frames, first_sample + len(rows["samples"]), len(found_samples)))
             rows["samples"] += ["    { { %d, %d, %d }, { %d, %d, %d } },\n" % s for s in found_samples]
 
+    for name, pane, like in (("GOAL", "Goal", "GO"), ("TIMEUP", "TimeUp", "LOSE")):                                        # for the races that surf.c holds
+        lay = only(ui.shadowed("Race"), [pane]); ui_lyt.set_text_recursive(lay, pane, ui.msg_text("Layout_Race" + pane))
+        hud.add("HUD_ART_RACE" + name, arts.add_canvas("race", ui.render("Race", lay, [ui.anim("Race", pane, 60)]), "race"), hud.fields("HUD_ART_RACE" + like))
+    lay = ui.shadowed("PlayerLeft"); ui_lyt.set_text_recursive(lay, "Counter", ""); hide(lay, "CenterPlayerLeft")             # Luigi's head next to the lives
+    art = arts.add_canvas("luigi", ui.render("PlayerLeft", lay, [ui.anim("PlayerLeft", "Appear"), ui.anim("PlayerLeft", "Luigi", 2)]), "luigi"); like = hud.fields("HUD_ART_MARIO")
+    colours = unit_cols(quant_cols([tuple(art.px[i:i + 3]) for i in range(0, len(art.px), 4) if art.px[i + 3]], 15)); tiles = tiles_of(index_px(art, colours), art.w, art.h, 0, 0, 32, 16)
+    if len(tiles) != like[6] * 32: sys.exit("Luigi's head is not as large as Mario's")
+    words = lambda b: ", ".join(str(v) for v in struct.unpack("<%dH" % (len(b) // 2), b)); c15 = [sum(min(31, round(v * 31)) << 5 * k for k, v in enumerate(c)) for c in colours]
+    write("luigi_head_gen.h", "// Made by tools/tables.py: in the place of Mario's head next to the lives. The first colour is never seen: it tells whose head is there\n"
+          "static const uint16_t luigi_head_colours[16] = { %s }, luigi_head_tiles[%d] = { %s };\n" % (", ".join(map(str, [0x7C1F] + c15 + [0] * (15 - len(c15)))), len(tiles) // 2, words(bytes(tiles))))
     header = take(os.path.join(OUT, "figures", "bin"), "figure_")
     lines += [l for l in header.splitlines() if re.match(r"#define ANIM_\w+ \d+$", l) and any(l.startswith("#define ANIM_%s_" % n.upper()) for n, w in choice["figures"].items() if "boss" in w or "clips" in w)]
-    for kind in [k for k in dict.fromkeys(choice["types"].values()) if macro(main_header, "OBJ_" + k.upper()) is None]: lines.append("#define OBJ_%s %s" % (kind.upper(), macro(header, "OBJ_" + kind.upper())))
-    for k, v in [("OBJ_TYPE_COUNT", macro(header, "OBJ_TYPE_COUNT")), ("STAGE_COUNT", len(lists["STAGE_BLOBS"]))] + list(most.items()) + [(k, "{ %s }" % ", ".join(v)) for k, v in lists.items()]:
+    new_types = [k for k in dict.fromkeys(choice["types"].values()) if macro(main_header, "OBJ_" + k.upper()) is None]; first = int(macro(main_header, "OBJ_TYPE_COUNT"))       # as galaxy.py numbers them in each level
+    for i, kind in enumerate(new_types):
+        if macro(header, "OBJ_" + kind.upper()) not in (None, str(first + i)): sys.exit("The figures were made with another list of types")
+        lines.append("#define OBJ_%s %d" % (kind.upper(), first + i))
+    for k, v in [("OBJ_TYPE_COUNT", first + len(new_types)), ("STAGE_COUNT", len(lists["STAGE_BLOBS"]))] + list(most.items()) + [(k, "{ %s }" % ", ".join(v)) for k, v in lists.items()]:
         lines += ["#undef " + k, "#define %s %s" % (k, v)]
     limit = int(macro(main_header, "FIGURE_SCREEN_POINT_LIMIT")); assert int(macro(header, "FIGURE_SCREEN_POINT_LIMIT")) <= limit
     lines += ["#define NEW_GALAXY_COUNT %d" % len(choice["levels"]), "extern const uint8_t hud_text_all[], ss_text_all[];", "#define hud_text hud_text_all", "#define ss_text ss_text_all"] + externs
@@ -251,7 +298,7 @@ def main():
     for k in ("galaxies", "missions", "names", "scenarios", "hooks", "levels"): lines.append("#define NEW_%s %s" % (k.upper(), " \\\n    ".join([""] + rows[k])))
     write("galaxies_gen.h", "// Made by tools/tables.py from galaxies.json. Goes right after assets_gen.h.\n" + "\n".join(lines) + "\n")
     write("movers_gen.h", "// Made by tools/tables.py: platforms that move, turn or appear\n" + moving_parts(choice["levels"], stages))
-    write("rides_gen.h", "// Made by tools/tables.py: the water courses\n" + ride_courses(choice["levels"], stages))
+    write("rides_gen.h", "// Made by tools/tables.py: the rings of water and the races on them\n" + rings(choice["levels"], stages, dump))
     write("levels_gen.h", "// Made by tools/tables.py: the new levels for render.c\n#define NEW_LEVELS %s\n" % " ".join(rows["render"]))
 
     text = ss.text().replace("uint8_t first, count, bank, slot;", "uint16_t first; uint8_t count, bank, slot;")

@@ -1,17 +1,15 @@
-// Three ways to travel, with rules and models of the DS version's own (tools/shapes.py).
-//   Skimmer      a raft on a water course: left and right steer, up speeds up, down brakes, A hops. A full lap brings out the star
-//   Rollglobe    Mario balances on a ball: the pad rolls it, A hops. It bursts where the star is
-//   Driftpearl   a bubble that carries Mario: the stylus blows it away from where it points, or the pad pushes. A gets out
-enum { RIDE_WAITS = 64, RIDE_ON, RIDE_REST };
-#define RIDE_HALF 420                    // half the width of a water course (COURSE_HALF in shapes.py)
+// Ways to travel: what they have in common, and two of them. Surfing is in surf.c. Models, pictures, sounds and rules are the original's.
+//   The star ball    a glass ball with a star inside, on which Mario runs: the pad rolls it, A hops. It bursts in the cup at the end,
+//                    and the star comes out of it
+//   The big bubble   carries Mario: the stylus blows it away from where it points, or the pad pushes. A gets out
+enum { RIDE_WAITS = 64, RIDE_ON, RIDE_REST, BALL_BURST };
 #define GLOBE_RADIUS FX(150)
-#define PEARL_RADIUS FX(170)
+#define PEARL_RADIUS FX(150)              // of one whose volume is 1
 static EWRAM_BSS struct {
     int16_t held;                        // the object's number + 1
     int16_t idle;                        // ticks without ground below
     v3 step, front, up;                  // speed in 1/256 units per tick; how the ball lies
     v3 fine;                             // position in 1/256 units
-    int32_t along, across, speed, side, high, rise, done;       // on the water, all in 1/256 units
     int16_t anim;
     // the ball on its way through a hole, along a rail or up from the cup
     uint8_t way, way_count, rest, last;  // BALL_... , how many are known, ticks until the last one may take it again
@@ -19,13 +17,19 @@ static EWRAM_BSS struct {
     fx coord, pace, arch;
     v3 from, to;
     struct { v3 at; int16_t rail; uint8_t what; } ways[16];
-    v3 eye, watch;                       // the camera behind the raft
-    bool eye_valid;
 } g_ride;
+static EWRAM_BSS struct {                // the star ball; what is counted in 1/256 units is marked with 256
+    v3 out, ring, push, from;            // out: from its middle to Mario; ring: how its ring lies; push: where the pad leads; from: where Mario got on
+    int32_t above, above_speed, turned;  // 256: Mario above the ball; turned: how far it rolled in this tick
+    int16_t boards, lands, hits, clip;   // ticks: since he got on, that he bends his knees, that he is shaken; what he is doing
+    int16_t music;                       // ticks of its music
+    uint8_t share;                       // of 255, how far the pad is pushed
+    bool jumps, fast;
+} g_ball;
 enum { BALL_FREE, BALL_RAIL, BALL_ARC, BALL_LIFT };
 enum { WAY_RAIL, WAY_HOLE, WAY_CUP, WAY_DASH };                 // args[7] of a ballway, from tools/galaxy.py
 
-static void rides_reset(void){ memset(&g_ride, 0, sizeof g_ride); }
+static void rides_reset(void){ memset(&g_ride, 0, sizeof g_ride); surf_reset(); }
 static v3 ride_fine(v3 p){ return V3(p.x << 8, p.y << 8, p.z << 8); }
 static v3 ride_whole(v3 p){ return V3(p.x >> 8, p.y >> 8, p.z >> 8); }
 static int32_t ride_speed(v3 v){ return v3_length_exact(v); }
@@ -94,9 +98,10 @@ static void ride_init(Actor* a, const StageObject* o){
     actor_set_state(a, RIDE_WAITS, -1);
 }
 
-// A ball against the level: pushes g_ride.fine out and takes the speed into the wall. bounce: 0 to 16384. Returns what it touched
+// A ball against the level: pushes g_ride.fine out and takes the speed into the wall. bounce: 0 to 16384, off walls. Returns what it touched
 // flat: what lies below or above does not count, for the bubble, which keeps its height
-static uint16_t ride_collide(fx radius, int32_t bounce, v3 up, bool flat, bool* ground){
+typedef struct { int32_t wall, ground; } RideHit;             // how hard, 1/256 units per tick
+static uint16_t ride_collide(fx radius, int32_t bounce, v3 up, bool flat, bool* ground, RideHit* hit){
     uint16_t touched = 0;
     *ground = false;
     for(int pass = 0; pass < 3; pass++){
@@ -110,105 +115,19 @@ static uint16_t ride_collide(fx radius, int32_t bounce, v3 up, bool flat, bool* 
         if(v3_dot14(best.normal, up) > R14(0.5f)) *ground = true;
         g_ride.fine = v3_add(g_ride.fine, v3_scale14(best.normal, best.depth << 8));
         int32_t into = v3_dot14(g_ride.step, best.normal);
-        if(into < 0) g_ride.step = v3_sub(g_ride.step, v3_scale14(best.normal, into + mul14(into, bounce)));
+        bool wall = v3_dot14(best.normal, up) < R14(0.5f);
+        if(into < 0){
+            g_ride.step = v3_sub(g_ride.step, v3_scale14(best.normal, into + (wall ? mul14(into, bounce) : 0)));
+            if(hit){ int32_t* most = wall ? &hit->wall : &hit->ground; if(-into > *most) *most = -into; }
+        }
     }
     return touched;
 }
 
-// --- skimmer ------------------------------------------------------------------------------------------------------------------
-static const RideCourse* skimmer_course(void){
-    for(unsigned i = 0; i < sizeof ride_courses / sizeof ride_courses[0]; i++) if(ride_courses[i].stage == g_game.stage_index) return &ride_courses[i];
-    return NULL;
-}
-static v3 course_point(const RideCourse* c, int i){
-    const int16_t* p = ride_points[c->first + (i + RIDE_POINTS) % RIDE_POINTS];
-    return V3(c->at[0] + p[0], c->at[1] + p[1], c->at[2] + p[2]);
-}
-static void skimmer_place(Actor* a, const RideCourse* c){   // along: 1/256 of a piece of the course, 256 pieces' parts each
-    int i = g_ride.along >> 16, part = (g_ride.along & 0xFFFF) >> 2;
-    v3 p0 = course_point(c, i), p1 = course_point(c, i + 1), p2 = course_point(c, i + 2), world_up = V3(0, 0, N14_ONE);
-    v3 at = v3_add(p0, v3_scale14(v3_sub(p1, p0), part));
-    v3 way0 = v3_direction14(v3_sub(p1, p0), a->front), way1 = v3_direction14(v3_sub(p2, p1), way0);
-    v3 way = v3_direction14(v3_add(way0, v3_scale14(v3_sub(way1, way0), part)), way0);
-    v3 side = v3_direction14(v3_cross14(way, world_up), a->front);          // to the right
-    a->up = v3_direction14(v3_cross14(side, way), world_up);
-    a->front = way;
-    fx swell = 10 * fx_sin(DEG(4) * (g_game.tick % 90)) / FX_ONE;
-    a->position = v3_add(at, v3_add(v3_scale14(side, g_ride.across >> 8), v3_scale14(a->up, FX(26) + swell + (g_ride.high >> 8))));
-}
-static void skimmer_think(Actor* a){
-    const RideCourse* c = skimmer_course();
-    if(!c) return;
-    if(!ride_mine(a)){ if(a->state != RIDE_REST) ride_board(a, FX(190), ANIM_MARIO_BATTLEWAIT); return; }
-    const KeyState* keys = &g_game.keys;
-    if(a->timer < 30){                                        // a moment to look around before it sets off
-        if(a->timer == 1){ g_ride.along = 0; skimmer_place(a, c); g_gcam.out_valid = false; }
-    } else {
-        int wanted = keys->held & KEY_UP ? 30 : keys->held & KEY_DOWN ? 11 : 21;
-        g_ride.speed += (wanted * 256 - g_ride.speed) / 24;
-        int turn = ((keys->held & KEY_RIGHT) != 0) - ((keys->held & KEY_LEFT) != 0);
-        g_ride.side += (turn * 15 * 256 - g_ride.side) / 10;
-        int i = g_ride.along >> 16;                           // a bend carries it outward
-        v3 p0 = course_point(c, i), p1 = course_point(c, i + 1), p2 = course_point(c, i + 2);
-        fx length = fx_max(v3_length_exact(v3_sub(p1, p0)), 1);
-        v3 bend = v3_sub(v3_sub(p2, p1), v3_sub(p1, p0)), right = v3_direction14(v3_cross14(v3_sub(p1, p0), V3(0, 0, N14_ONE)), a->front);
-        int32_t out = -v3_dot14(bend, right) * (g_ride.speed >> 8) / 9;
-        g_ride.across += g_ride.side + out;
-        int32_t edge = (RIDE_HALF - 130) << 8;
-        if(fx_abs(g_ride.across) > edge){                     // the foam at the edge slows it down
-            g_ride.across = g_ride.across > 0 ? edge : -edge;
-            g_ride.speed -= g_ride.speed / 40;
-            if(a->timer % 16 == 0) audio_play_effect(SFX_ENEMY_HIT, 1);
-        }
-        if((keys->pressed & KEY_A) && !g_ride.high){ g_ride.rise = 17 * 256; audio_play_effect(SFX_CAPTURE_RELEASE, 2); }
-        if(g_ride.high || g_ride.rise){
-            g_ride.high += g_ride.rise;
-            g_ride.rise -= 190;
-            if(g_ride.high <= 0) g_ride.high = g_ride.rise = 0;
-        }
-        g_ride.along += (int32_t)(((int64_t)g_ride.speed << 8) / length);
-        if(g_ride.along >= RIDE_POINTS << 16){
-            g_ride.along -= RIDE_POINTS << 16;
-            g_ride.done++;
-        }
-        skimmer_place(a, c);
-    }
-    g_game.player.up = g_game.player.gravity_up = a->up;
-    mario_hold_move(v3_add(a->position, v3_scale14(a->up, FX(18))), a->front);
-    if(!g_ride.done) return;
-    int star = notes_star();                                  // a lap: over to where the star comes down
-    v3 at = star >= 0 ? V3(g_game.stage.objects[star].position[0], g_game.stage.objects[star].position[1], g_game.stage.objects[star].position[2]) : a->position;
-    v3 up = gravity_up_at(at, a->up);
-    g_game.player.up = g_game.player.gravity_up = up;
-    mario_hold_move(v3_add(at, v3_scale14(up, star >= 0 ? -FX(120) : FX(60))), a->front);
-    ride_leave(a, V3(0, 0, 0));
-    a->active = 0;
-    if(star >= 0) notes_star_come(a);
-}
-
-static bool ride_camera(void){                                // behind the raft: the level's own cameras look at its other places
-    if(!g_ride.held || g_ride.held > g_game.actor_count) return false;
-    const Actor* a = &g_game.actors[g_ride.held - 1];
-    if(a->type != OBJ_SKIMMER || !a->active || !g_mario_held || !a->timer) return false;
-    v3 up = V3(0, 0, N14_ONE), level = v3_tangent14(a->front, up, a->front);
-    v3 watch = v3_add(a->position, v3_add(v3_scale14(level, FX(260)), v3_scale14(up, FX(130))));
-    v3 eye = v3_add(a->position, v3_add(v3_scale14(level, -FX(820)), v3_scale14(up, FX(430))));
-    if(!g_ride.eye_valid){ g_ride.eye = eye; g_ride.watch = watch; g_ride.eye_valid = true; }
-    g_ride.eye = v3_add(g_ride.eye, v3_scale14(v3_sub(eye, g_ride.eye), R14(0.12f)));
-    g_ride.watch = v3_add(g_ride.watch, v3_scale14(v3_sub(watch, g_ride.watch), R14(0.25f)));
-    Camera* c = &g_game.camera;
-    c->position = g_ride.eye;
-    c->target = g_ride.watch;
-    c->front = v3_direction14(v3_sub(c->target, c->position), level);
-    c->up = c->smooth_up = v3_tangent14(up, c->front, up);
-    c->heading = level;
-    c->distance = FX(900);
-    return true;
-}
-
-// --- rollglobe ----------------------------------------------------------------------------------------------------------------
+// --- the star ball ------------------------------------------------------------------------------------------------------------
 static void globe_roll(const Actor* a, v3 moved){              // the ball turns as far as it has come
     fx rolled = v3_length_exact(moved);
+    g_ball.turned = rolled;
     if(rolled <= 0) return;
     v3 axis = v3_direction14(v3_cross14(a->up, moved), a->front);
     fx angle = (fx)((int64_t)rolled * FX_ONE / GLOBE_RADIUS);
@@ -244,14 +163,11 @@ static bool globe_enter(Actor* a, v3 at){                     // has the ball re
         if(fx_abs(d.x) > reach || fx_abs(d.y) > reach || fx_abs(d.z) > reach + GLOBE_RADIUS) continue;
         fx high = v3_dot14(d, a->up);
         if(v3_length_exact(v3_sub(d, v3_scale14(a->up, high))) > reach) continue;
-        if(what == WAY_CUP){                                  // it drops in and bursts; Mario rises to the star
+        if(what == WAY_CUP){                                  // it rolls into the middle and bursts there
             g_ride.way = BALL_LIFT;
             g_ride.step_count = 0;
             g_ride.from = at;
-            g_ride.to = v3_add(g_ride.ways[i].at, v3_scale14(a->up, FX(900)));
-            int star = ride_star();
-            if(star >= 0) g_ride.to = V3(g_game.stage.objects[star].position[0], g_game.stage.objects[star].position[1], g_game.stage.objects[star].position[2]);
-            audio_play_effect(SFX_CRYSTAL_CAGE_S_BREAK, 3);
+            g_ride.to = v3_add(g_ride.ways[i].at, v3_scale14(a->up, fx_clamp(high, FX(40), GLOBE_RADIUS)));
             g_ride.last = (uint8_t)i;
         } else if(rail < 0) continue;
         else if(what == WAY_HOLE){                            // thrown up: the rail holds the highest point and the end
@@ -259,7 +175,7 @@ static bool globe_enter(Actor* a, v3 at){                     // has the ball re
             v3 middle = v3_scale14(v3_add(at, end), N14_ONE / 2);
             globe_arc(at, end, fx_max(v3_dot14(v3_sub(top, middle), a->up), FX(400)), 100);
             g_ride.last = (uint8_t)i;
-            audio_play_effect(SFX_CAPTURE_RELEASE, 3);
+            sound_play(SE_OJ_JUMP_HOLE_FLIP, at);
         } else {
             g_ride.way = BALL_RAIL;
             g_ride.last = (uint8_t)i;
@@ -270,7 +186,7 @@ static bool globe_enter(Actor* a, v3 at){                     // has the ball re
             g_ride.steps = 24;
             g_ride.step_count = 0;
             g_ride.from = at;
-            audio_play_effect(SFX_CAPTURE_ON, 3);
+            if(what == WAY_DASH){ sound_play(SE_SM_IRONSPH_RAILDASH, at); sound_play(SE_PV_JUMP_JOY, at); }
         }
         return true;
     }
@@ -302,7 +218,7 @@ static bool globe_on_way(Actor* a, v3* at){                   // moves the ball 
             v3 way = v3_direction14(v3_sub(rail_position_at(g_ride.rail, length), rail_position_at(g_ride.rail, length - FX(60))), a->front), next;
             if(g_ride.arch == WAY_DASH && globe_next_dash(to, way, up, &next)){
                 globe_arc(to, next, v3_length_exact(v3_sub(next, to)) / 4, fx_max(v3_length_exact(v3_sub(next, to)) / 42, 40));
-                audio_play_effect(SFX_CAPTURE_RELEASE, 3);
+                sound_play(SE_SM_IRONSPH_RAILDASH, to);
             } else {
                 g_ride.way = BALL_FREE;
                 g_ride.step = v3_scale14(v3_reject14(way, up), 18 * 256);
@@ -310,8 +226,9 @@ static bool globe_on_way(Actor* a, v3* at){                   // moves the ball 
             }
         }
     } else {
-        int steps = g_ride.way == BALL_LIFT ? 70 : g_ride.steps;
+        int steps = g_ride.way == BALL_LIFT ? 40 : g_ride.steps;
         int32_t t = fx_min(g_ride.step_count, steps) * N14_ONE / steps;
+        if(g_ride.way == BALL_LIFT) t = N14_ONE - mul14(N14_ONE - t, N14_ONE - t);
         to = v3_add(g_ride.from, v3_scale14(v3_sub(g_ride.to, g_ride.from), t));
         if(g_ride.way == BALL_ARC){
             to = v3_add(to, v3_scale14(up, (fx)((int64_t)g_ride.arch * 4 * mul14(t, N14_ONE - t) >> 14)));
@@ -327,67 +244,187 @@ static bool globe_on_way(Actor* a, v3* at){                   // moves the ball 
     g_ride.idle = 0;
     return true;
 }
+static int ball_star(void){                                   // the star at the goal is the one inside the ball: its number, or -1
+    int star = ride_star();
+    if(star < 0) return -1;
+    const StageObject* s = &g_game.stage.objects[star];
+    for(uint32_t i = 0; i < g_game.stage.header->object_count; i++){
+        const StageObject* o = &g_game.stage.objects[i];
+        if(o->type == OBJ_BALLWAY && o->args[7] == WAY_CUP && v3_length_exact(v3_sub(V3(o->position[0], o->position[1], o->position[2]), V3(s->position[0], s->position[1], s->position[2]))) < FX(4000)) return star;
+    }
+    return -1;
+}
+static void ball_clip(int clip, int blend, bool again){       // what Mario does on it
+    if(g_ball.clip == clip && !again) return;
+    g_ball.clip = (int16_t)clip;
+    g_mario_clips = (const FigureHeader*)figure_marioball;
+    if(again) mario_restart_anim(clip);
+    mario_start_anim(ANIM_GROUP_SINGLE, clip, -1, blend);
+}
+static void ball_steps(int32_t rolled){                       // he walks as fast as it rolls. rolled: 1/256 units per tick
+    Player* p = &g_game.player;
+    int clip = rolled < 64 ? ANIM_MARIOBALL_IDLE : rolled < 3 * 256 ? ANIM_MARIOBALL_SOFT : rolled < 11 * 256 ? ANIM_MARIOBALL_WALK : ANIM_MARIOBALL_RUN;
+    ball_clip(clip, 10, false);
+    p->anim_speed = rolled < 3 * 256 ? FX_ONE : fx_min(rolled < 6 * 256 ? FX_ONE + (rolled - 3 * 256) * FX_ONE / (3 * 256) : rolled < 18 * 256 ? 2 * FX_ONE + (rolled - 6 * 256) * FX_ONE / (12 * 256) : 3 * FX_ONE * (rolled >> 4) / (18 * 16), 4 * FX_ONE);
+}
+static void ball_music(void){                                 // the faster it rolls, the faster its music; not until the first bar is over
+    if(++g_ball.music < 107) return;
+    g_ball.music = 107;
+    int32_t speed = fx_clamp(ride_speed(g_ride.step), 2 * 256, 22 * 256);
+    snd_speed(SND_MUSIC, g_ball.fast ? MUSIC_PERIOD * 100 / 119 : MUSIC_PERIOD * 100 / (82 + 34 * (speed - 2 * 256) / (20 * 256)));     // here its pitch goes along, so it changes less than the original's 55 to 122
+}
+static void ball_mario(Actor* a, bool steers){                // Mario on top of it, and how its ring lies
+    Player* p = &g_game.player;
+    v3 up = a->up;
+    int share = steers ? g_ball.share : 0;
+    v3 out = up, ring = up;
+    if(share){
+        out = v3_direction14(v3_add(up, v3_scale14(g_ball.push, R14(0.7f) * share / 255)), up);
+        ring = v3_direction14(v3_add(up, v3_scale14(g_ball.push, N14_ONE * share / 255)), up);
+    }
+    g_ball.out = v3_direction14(v3_add(v3_scale14(g_ball.out, R14(0.94f)), v3_scale14(out, R14(0.06f))), up);
+    g_ball.ring = v3_direction14(v3_add(v3_scale14(g_ball.ring, R14(0.92f)), v3_scale14(ring, R14(0.08f))), up);
+    if(g_ball.jumps) g_ball.above = fx_min(g_ball.above + 4 * 256, 150 * 256);
+    else {
+        g_ball.above_speed = (g_ball.above_speed - 256) * 253 / 256;
+        g_ball.above += g_ball.above_speed;
+        if(g_ball.above <= 0) g_ball.above = g_ball.above_speed = 0;
+        g_ball.above = fx_min(g_ball.above, 150 * 256);
+    }
+    v3 flat = v3_reject14(g_ride.step, up), front = p->front;
+    if(ride_speed(flat) > 128) front = v3_direction14(flat, front); else if(share) front = g_ball.push;
+    front = v3_direction14(v3_add(v3_scale14(p->front, R14(0.8f)), v3_scale14(front, R14(0.2f))), front);
+    p->up = v3_direction14(v3_add(up, v3_scale14(g_ball.out, N14_ONE)), up);
+    p->gravity_up = up;
+    mario_hold_move(v3_add(a->position, v3_add(v3_scale14(g_ball.out, GLOBE_RADIUS), v3_scale14(up, g_ball.above >> 8))), front);
+}
+static void ball_bursts(Actor* a){                            // Mario jumps off, and what is left is the star
+    Player* p = &g_game.player;
+    v3 at = a->position;
+    camera_shake(2);
+    sound_play(SE_SM_RIDE_END, at); sound_play(SE_OJ_BALL_OPN_OPEN, at); sound_here(SE_SY_TAMAKORO_GOAL); sound_play(SE_PV_JUMP_S, at);
+    p->up = a->up;
+    v3 off = v3_add(v3_scale14(a->up, V16(35)), v3_scale14(p->front, V16(-5)));
+    ride_leave(a, off);
+    a->position = at;
+    audio_music_fade(0, 10);
+    actor_set_state(a, BALL_BURST, -1);
+}
 static void globe_think(Actor* a){
     Player* p = &g_game.player;
+    if(a->state == BALL_BURST){                               // the star appears when he stands again, at the latest after a second and a half
+        int star = ball_star();
+        if(star >= 0 && a->timer < 2) switch_set(stage_object_switch(&g_game.stage.objects[star], SWITCH_APPEAR), true);      // as the cup does in the original
+        if(!((a->timer > 12 && p->on_ground) || a->timer > 90)) return;
+        if(!boss_power_star_appear(a, a->position, FX(4000), true, BOSS_AFTER_BGM)) power_stars_reveal_near(a, FX(4000));
+        a->active = 0;
+        return;
+    }
     if(!ride_mine(a)){
         if(a->state == RIDE_REST && a->timer < 90) return;
-        if(ride_at_star(a->home, FX(400))) return;
-        if(ride_board(a, GLOBE_RADIUS, ANIM_MARIO_STAGGER)) globe_ways();
+        v3 to_him = v3_direction14(v3_sub(p->figure.position, a->position), a->up);
+        if(v3_dot14(to_him, a->up) < R14(0.5f) && p->on_ground){                    // from above; else it is in the way
+            fx far = v3_length_exact(v3_sub(p->figure.position, a->position)), most = GLOBE_RADIUS + C_BODY_RADIUS;
+            if(far < most && !g_mario_held && !g_ride.held) mario_nudge(v3_scale14(v3_tangent14(to_him, a->up, a->front), fx_min(most - far, FX(20))));
+            if(far > GLOBE_RADIUS + FX(170)) return;
+            if(!(g_game.keys.pressed & KEY_A)) return;         // a jump next to it leads onto it
+        }
+        v3 was = p->figure.position;
+        if(!ride_board(a, GLOBE_RADIUS + FX(60), ANIM_MARIO_FALL)) return;
+        memset(&g_ball, 0, sizeof g_ball);
+        g_ball.from = was; g_ball.out = g_ball.ring = a->up; g_ball.clip = -1;
+        ball_clip(ANIM_MARIOBALL_GETSON, 4, true);
+        sound_play(SE_PV_JUMP_S, a->position);
+        audio_music_fade(0, 40);
+        globe_ways();
         return;
     }
     const KeyState* keys = &g_game.keys;
     v3 at = ride_whole(g_ride.fine);
     a->up = v3_direction14(v3_add(v3_scale14(a->up, R14(0.8f)), v3_scale14(gravity_up_at(at, a->up), R14(0.2f))), a->up);
-    p->up = p->gravity_up = a->up;
-    if(g_ride.way || globe_enter(a, at)){
-        v3 old = at;
-        globe_on_way(a, &at);
-        a->position = at;
-        v3 moved = v3_reject14(v3_sub(at, old), a->up);
-        mario_hold_move(g_ride.way == BALL_LIFT ? v3_sub(at, v3_scale14(a->up, C_BODY_HEIGHT)) : v3_add(at, v3_scale14(a->up, GLOBE_RADIUS)), v3_length_exact(moved) > 3 ? v3_direction14(moved, p->front) : p->front);
-        if(g_ride.way == BALL_LIFT && (g_ride.step_count > 90 || ride_at_star(at, FX(120)))){
-            bool there = ride_at_star(at, FX(300));
-            ride_leave(a, V3(0, 0, 0));
-            if(there) a->active = 0;                          // otherwise the ball waits at its place again
+    if(g_ball.boards < 40){                                   // in a high arc onto the top of it
+        int t = ++g_ball.boards * 256 / 40, high = 256 - (2 * t - 256) * (2 * t - 256) / 256;
+        v3 top = v3_add(at, v3_scale14(a->up, GLOBE_RADIUS));
+        p->up = p->gravity_up = a->up;
+        mario_hold_move(v3_add(v3_add(g_ball.from, v3_scale14(v3_sub(top, g_ball.from), t * 64)), v3_scale14(a->up, FX(150) * high / 256)), p->front);
+        if(g_ball.boards == 40){
+            ball_clip(ANIM_MARIOBALL_LAND, 4, true);
+            g_ball.lands = 14;
+            sound_play(SE_PV_CATCH, at); sound_play(SE_SM_RIDE_START, at);
+            audio_play_music(g_game.stage_index == STAGE_MELTYMOLTEN ? MUSIC_TAMAKORO_2 : MUSIC_TAMAKORO);
         }
         return;
     }
-    mario_read_stick(keys);
-    if(g_mario.stick) g_ride.step = v3_add(g_ride.step, v3_scale14(g_mario.move_dir, g_ride.idle ? 40 : 95));
-    fx climb = v3_dot14(g_ride.step, a->up);
-    v3 flat = v3_reject14(g_ride.step, a->up);
-    flat = ride_limit(v3_sub(flat, V3(flat.x / 90, flat.y / 90, flat.z / 90)), 24 * 256);
-    climb = fx_max(climb - 230, -35 * 256);
-    if((keys->pressed & KEY_A) && g_ride.idle < 6){ climb = 31 * 256; g_ride.idle = 6; audio_play_effect(SFX_CAPTURE_RELEASE, 2); }
-    g_ride.step = v3_add(flat, v3_scale14(a->up, climb));
-    g_ride.fine = v3_add(g_ride.fine, g_ride.step);
-    bool ground;
-    uint16_t touched = ride_collide(GLOBE_RADIUS, R14(0.25f), a->up, false, &ground);
-    g_ride.idle = ground ? 0 : (int16_t)(g_ride.idle + 1);
-    at = ride_whole(g_ride.fine);
-    globe_roll(a, ride_whole(flat));
-    fx rolled = ride_speed(flat) >> 8;
-    a->position = at;
-    mario_hold_move(v3_add(at, v3_scale14(a->up, GLOBE_RADIUS)), rolled > 1 ? v3_direction14(flat, p->front) : p->front);
-    p->anim_speed = FX_ONE;
-    if(ride_at_star(at, FX(420))){
-        audio_play_effect(SFX_CRYSTAL_CAGE_S_BREAK, 3);
-        ride_leave(a, v3_scale14(a->up, V16(14)));
-        a->active = 0;
+    if(g_ball.lands) g_ball.lands--;
+    if(g_ball.hits) g_ball.hits--;
+    g_ball.fast = g_ride.way == BALL_ARC || (g_ride.way == BALL_RAIL && g_ride.arch == WAY_DASH);
+    ball_music();
+    if(g_ride.way || globe_enter(a, at)){
+        v3 old = at;
+        g_ball.share = 0;
+        globe_on_way(a, &at);
+        a->position = at;
+        if(g_ride.way != BALL_FREE) g_ride.step = ride_fine(v3_sub(at, old));
+        g_ball.jumps = g_ride.way == BALL_ARC;
+        if(g_ride.way == BALL_LIFT) ball_clip(ANIM_MARIOBALL_SQUAT, 8, false);
+        else if(g_ball.fast){ ball_clip(ANIM_MARIOBALL_ROLL, 10, false); p->anim_speed = fx_clamp(ride_speed(g_ride.step) / 60, FX_ONE / 2, 2 * FX_ONE); }
+        else ball_steps(g_ball.turned << 8);
+        sound_hold(SE_SM_LV_IRONSPH_ROLL_RAIL, at, g_ride.way == BALL_RAIL ? 256 : 0, 128);
+        ball_mario(a, false);
+        if(g_ride.way == BALL_LIFT && g_ride.step_count >= 40 + 65) ball_bursts(a);
         return;
     }
+    mario_read_stick(keys);
+    g_ball.share = g_mario.stick ? 255 : 0;
+    if(g_mario.stick){ g_ball.push = g_mario.move_dir; g_ride.step = v3_add(g_ride.step, v3_scale14(g_mario.move_dir, g_ride.idle ? 51 : 102)); }
+    g_ride.step = v3_sub(g_ride.step, v3_scale14(a->up, 2 * 256));                  // its weight
+    int keep = g_ride.idle ? R14(0.995f) : g_ball.lands ? R14(0.88f) : R14(0.99f);
+    g_ride.step = ride_limit(v3_scale14(g_ride.step, keep), 60 * 256);
+    if((keys->pressed & KEY_A) && g_ride.idle < 6 && !g_ball.jumps){
+        g_ride.step = v3_add(v3_reject14(g_ride.step, a->up), v3_scale14(a->up, 40 * 256));
+        if(g_mario.stick) g_ride.step = v3_add(g_ride.step, v3_scale14(g_mario.move_dir, 7 * 256));
+        g_ride.idle = 6;
+        g_ball.jumps = true;
+        ball_clip(ANIM_MARIOBALL_JUMP, 4, true);
+        p->anim_speed = FX_ONE;
+        sound_play(SE_PV_JUMP_M, at); sound_play(SE_SM_BALLOONSPH_JUMP, at);
+    }
+    g_ride.fine = v3_add(g_ride.fine, g_ride.step);
+    bool ground;
+    RideHit hit = {0, 0};
+    uint16_t touched = ride_collide(GLOBE_RADIUS, g_ball.jumps ? R14(0.6f) : 0, a->up, false, &ground, &hit);
+    if(hit.wall > 5 * 256){ sound_play(SE_SM_IRONSPH_HIT, at); sound_play(SE_PV_GUARD, at); }
+    if(hit.wall > 25 * 256 || hit.ground > 25 * 256) camera_shake(1);
+    if(hit.wall > 10 * 256 && g_ball.jumps){ g_ball.jumps = false; g_ball.above_speed = 2 * 256; g_ball.hits = 15; ball_clip(ANIM_MARIOBALL_HIT, 4, true); p->anim_speed = FX_ONE; }
+    if(ground && g_ride.idle > 5){
+        g_ball.jumps = false;
+        g_ball.above_speed = -hit.ground;
+        if(hit.ground > 20 * 256){ g_ball.lands = 15; ball_clip(ANIM_MARIOBALL_LAND, 4, true); p->anim_speed = FX_ONE; sound_play(SE_SM_IRONSPH_LAND, at); }
+    }
+    g_ride.idle = ground ? 0 : (int16_t)(g_ride.idle + 1);
+    if(g_ride.idle == 6 && !g_ball.jumps){ g_ball.jumps = true; ball_clip(ANIM_MARIOBALL_FALL, 8, false); p->anim_speed = FX_ONE; }
+    at = ride_whole(g_ride.fine);
+    v3 flat = v3_reject14(g_ride.step, a->up);
+    int32_t rolls = ride_speed(flat);
+    globe_roll(a, ride_whole(flat));
+    a->position = at;
+    if(!g_ride.idle && !g_ball.hits && !g_ball.lands) ball_steps(rolls);
+    if(!g_ride.idle && rolls > 256) sound_hold(SE_SM_LV_IRONSPH_ROLL1, at, 64 + fx_min(rolls / 24, 192), 96 + fx_min(rolls / 128, 64));
+    ball_mario(a, true);
     if((touched & COL_DEATH) || g_ride.idle > 150){           // over the edge: back to the start, with a bruise
         v3 back = v3_add(a->home, v3_scale14(gravity_up_at(a->home, a->up), GLOBE_RADIUS + FX(40)));
         p->up = p->gravity_up = gravity_up_at(a->home, a->up);
         mario_hold_move(back, a->front);
         ride_leave(a, V3(0, 0, 0));
+        audio_play_stage_music(game_stage_music());
         g_gcam.out_valid = false;
         camera_galaxy_snap();
         mario_damage(a->home, 1);
     }
 }
 
-// --- driftpearl ---------------------------------------------------------------------------------------------------------------
+// --- the big bubble -----------------------------------------------------------------------------------------------------------
+static fx pearl_radius(const Actor* a){ return PEARL_RADIUS * a->figure.scale.x / 64; }
 static bool pearl_stylus(const Actor* a, v3* at){             // where the stylus points, in the plane the bubble moves in
     v3 eye, way;
     pointer_world_ray(&eye, &way);
@@ -402,8 +439,11 @@ static void pearl_init(Actor* a, const StageObject* o){
     ride_init(a, o);
     v3 out = v3_reject14(v3_from_i16(o->up), a->up);          // most come sideways out of a rock: it waits in front of that
     if(v3_length_squared64(out) > (int64_t)R14(0.5f) * R14(0.5f))
-        a->home = v3_add(a->position, v3_add(v3_scale14(v3_direction14(out, a->front), PEARL_RADIUS + FX(90)), v3_scale14(a->up, FX(60))));
+        a->home = v3_add(a->position, v3_add(v3_scale14(v3_direction14(out, a->front), PEARL_RADIUS + FX(110)), v3_scale14(a->up, FX(60))));
     else a->home = v3_add(a->position, v3_scale14(a->up, PEARL_RADIUS));
+    int volume = o->args[1] > 0 ? (o->args[1] + fx_max(o->args[2], o->args[1])) / 2 : 100, wide = 64;
+    while(wide < 128 && wide * wide / 64 * wide / 64 < volume * 64 / 100) wide++;
+    a->figure.scale = V3(wide, wide, wide);                   // the edge of a cube of that volume
     a->position = a->home;
     a->target = a->home;                                      // where it waits: home, or the ground below, found once that is loaded
 }
@@ -422,10 +462,10 @@ static void pearl_think(Actor* a){
     if(!ride_mine(a)){
         RayHit floor;
         if(a->timer % 32 == 1 && collision_ray(a->home, v3_sub(a->home, v3_scale14(a->up, FX(900))), &floor, 0) && !(floor.attr & COL_DEATH))
-            a->target = v3_add(floor.point, v3_scale14(a->up, PEARL_RADIUS));
+            a->target = v3_add(floor.point, v3_scale14(a->up, pearl_radius(a)));
         a->position = v3_add(a->target, v3_scale14(a->up, FX(20) + 14 * fx_sin(DEG(3) * (g_game.tick % 120)) / FX_ONE));
         if(a->state == RIDE_REST && a->timer < 120) return;
-        if(ride_board(a, PEARL_RADIUS, ANIM_MARIO_SPACEWAIT)) g_ride.fine = ride_fine(a->position);
+        if(ride_board(a, pearl_radius(a), ANIM_MARIO_SPACEWAIT)){ g_ride.fine = ride_fine(a->position); sound_play(SE_OJ_BIG_BUBBLE_MARIO_IN, a->position); }
         return;
     }
     const KeyState* keys = &g_game.keys;
@@ -434,18 +474,23 @@ static void pearl_think(Actor* a){
     if(pointer_held() && pearl_stylus(a, &at)){               // the nearer the stylus, the stronger the wind
         v3 d = v3_reject14(v3_sub(a->position, at), a->up);
         fx far = v3_length_exact(d);
-        if(far > FX(20) && far < FX(1500)) g_ride.step = v3_add(g_ride.step, v3_scale14(v3_direction14(d, a->front), 75 - 60 * far / FX(1500)));
-        audio_level_effect(SFX_CAPTURE_PULL);
+        if(far > pearl_radius(a) * 3 / 4 && far < FX(1000)){
+            int blows = 256 * (FX(1000) - far) / FX(950);
+            g_ride.step = v3_add(g_ride.step, v3_scale14(v3_direction14(d, a->front), blows));
+            sound_hold(SE_SY_LV_BIG_BUBBLE_WIND, a->position, 64 + blows * 3 / 4, 112 + blows / 8);
+        }
     } else {
-        audio_stop_level_effect(SFX_CAPTURE_PULL);
         mario_read_stick(keys);
-        if(g_mario.stick) g_ride.step = v3_add(g_ride.step, v3_scale14(g_mario.move_dir, 45));
+        if(g_mario.stick) g_ride.step = v3_add(g_ride.step, v3_scale14(g_mario.move_dir, 100));
     }
-    g_ride.step = v3_reject14(v3_sub(g_ride.step, V3(g_ride.step.x / 64, g_ride.step.y / 64, g_ride.step.z / 64)), a->up);
-    g_ride.step = ride_limit(g_ride.step, 13 * 256);
+    v3 wind = fan_wind(a->position);                          // the fans
+    int32_t blown = v3_length_exact(wind);
+    if(blown) g_ride.step = v3_add(g_ride.step, v3_scale14(v3_direction14(wind, a->up), 64 * fx_min(blown, N14_ONE / 2) / (N14_ONE / 2)));
+    g_ride.step = v3_reject14(v3_scale14(g_ride.step, R14(0.992f)), a->up);
+    g_ride.step = ride_limit(g_ride.step, 40 * 256);
     g_ride.fine = v3_add(g_ride.fine, g_ride.step);
     bool ground;
-    uint16_t touched = ride_collide(PEARL_RADIUS, R14(0.6f), a->up, true, &ground);
+    uint16_t touched = ride_collide(pearl_radius(a), R14(0.1f), a->up, true, &ground, NULL);
     a->position = ride_whole(g_ride.fine);
     fx off = v3_dot14(v3_sub(a->position, a->home), a->up);   // rises to its height, then stays there
     a->position = v3_sub(a->position, v3_scale14(a->up, fx_clamp(off, -FX(6), FX(6))));
@@ -454,8 +499,7 @@ static void pearl_think(Actor* a){
     bool star = ride_at_star(a->position, FX(330));
     bool mine = !star && pearl_on_mine(a->position);
     if(star || mine || touched & COL_DEATH || (a->timer > 30 && keys->pressed & KEY_A && !pointer_held())){
-        audio_stop_level_effect(SFX_CAPTURE_PULL);
-        audio_play_effect(SFX_CRYSTAL_CAGE_S_BREAK, 3);
+        sound_play(SE_OJ_BIG_BUBBLE_BREAK, a->position);
         v3 from = a->position;
         if(star)                                              // onto the star: there may be nothing below it to stand on
             for(int i = 0; i < g_game.actor_count; i++){
@@ -469,43 +513,23 @@ static void pearl_think(Actor* a){
 
 // --- drawing ------------------------------------------------------------------------------------------------------------------
 static bool globe_hidden(const Actor* a){ return true; }     // drawn here, as it rolls about every axis
-// The bubble's skin: a see-through disc that faces the camera, hardly visible in the middle, brighter towards the rim, with a shine.
-// The parts must not overlap: the DS draws see-through polygons of one kind only once per dot.
-#define PEARL_SIDES 16
-static void pearl_skin(const Actor* a){
-    const Camera* c = &g_game.camera;
-    v3 right = v3_direction14(v3_cross14(c->front, c->up), a->front), up = v3_cross14(right, c->front);
-    v3 middle = v3_sub(a->position, v3_scale14(c->front, FX(80)));        // in front of Mario, who is inside
-    static const uint8_t band[4] = {0, 175, 226, 255};                    // of 255 parts of the radius
-    int wobble = 6 * fx_sin(DEG(5) * (g_game.tick % 72)) / FX_ONE;
-    int32_t p[4][PEARL_SIDES + 1][3];
-    for(int r = 1; r < 4; r++)
-        for(int k = 0; k <= PEARL_SIDES; k++){
-            int turn = DEG(360) * (k % PEARL_SIDES) / PEARL_SIDES;
-            fx x = PEARL_RADIUS * band[r] / 255 * fx_cos(turn) / FX_ONE * (128 + wobble) / 128, y = PEARL_RADIUS * band[r] / 255 * fx_sin(turn) / FX_ONE * (128 - wobble) / 128;
-            v3 at = v3_add(middle, v3_add(v3_scale14(right, x), v3_scale14(up, y)));
-            p[r][k][0] = at.x; p[r][k][1] = at.y; p[r][k][2] = at.z;
-        }
-    gx_fan((const int32_t(*)[3])p[1], PEARL_SIDES, 20 | 27 << 5 | 31 << 10, 5, true);
-    for(int r = 1; r < 3; r++)
-        for(int k = 0; k < PEARL_SIDES; k++){
-            int32_t q[4][3];
-            memcpy(q[0], p[r][k], sizeof q[0]); memcpy(q[1], p[r + 1][k], sizeof q[0]); memcpy(q[2], p[r + 1][k + 1], sizeof q[0]); memcpy(q[3], p[r][k + 1], sizeof q[0]);
-            bool shine = r == 1 && (k == 5 || k == 6 || k == 13);         // upper left, and a small one across from it
-            static const uint16_t tint[4] = {18 | 28 << 5 | 31 << 10, 24 | 25 << 5 | 31 << 10, 29 | 24 << 5 | 31 << 10, 20 | 31 << 5 | 29 << 10};
-            gx_fan((const int32_t(*)[3])q, 4, shine ? 0x7FFF : tint[k * 4 / PEARL_SIDES], shine ? (k == 13 ? 16 : 25) : r == 1 ? 9 : 18, true);
-        }
-}
-static void rides_skins(const CameraView* view){              // after the level, once the DS knows the camera
-    for(int i = 0; i < g_game.actor_count; i++)
-        if(g_game.actors[i].active && g_game.actors[i].type == OBJ_DRIFTPEARL && view_sphere_visible(view, g_game.actors[i].position, PEARL_RADIUS)) pearl_skin(&g_game.actors[i]);
-}
+static void rides_skins(const CameraView* view){ ocean_rings_draw(view); garden_skins(view); }              // after the level, once the DS knows the camera
 static void rides_figures(const CameraView* view){
+    surf_figures(view);
     for(int i = 0; i < g_game.actor_count; i++){
         const Actor* a = &g_game.actors[i];
-        if(!a->active || a->type != OBJ_ROLLGLOBE || (g_ride.held == i + 1 && g_ride.way == BALL_LIFT) || !view_sphere_visible(view, a->position, FX(200))) continue;
+        if(!a->active) continue;
         bool mine = g_ride.held == i + 1;
-        Figure* f = extra_figure(figure_rollglobe, a->position, mine ? g_ride.up : a->up, mine ? g_ride.front : a->front);
+        if(a->type == OBJ_DRIFTPEARL && view_sphere_visible(view, a->position, FX(260))){       // its skin faces the camera, before Mario, who is inside. It breathes
+            fx wide = pearl_radius(a);
+            card_at(CARD_BUBBLE, a->position, a->figure.scale.x * (128 + 4 * fx_sin(DEG(5) * (g_game.tick % 72)) / FX_ONE) / 128, 0, wide * 3 / 4);
+        }
+        if(a->type != OBJ_ROLLGLOBE || a->state == BALL_BURST || !view_sphere_visible(view, a->position, FX(200))) continue;
+        Figure* f = extra_figure(figure_starball, a->position, mine ? g_ride.up : a->up, mine ? g_ride.front : a->front);
         if(f) extra_figure_show(f);
+        v3 ring = mine ? g_ball.ring : a->up;                 // it stays level, and tilts with the pad
+        f = extra_figure(figure_starball_ring, a->position, ring, v3_tangent14(a->front, ring, V3(N14_ONE, 0, 0)));
+        if(f) extra_figure_show(f);
+        card_at(CARD_GLASS, a->position, 64, 0, FX(80));
     }
 }

@@ -12,7 +12,7 @@ static const void* model_keyframe(const FigureHeader* f, int k){
 }
 
 // Slots 0-3 feed Mario's animation blend and must stay apart; slot 4 (everything else) goes through a small cache.
-#define POSE_SLOTS 12
+#define POSE_SLOTS 18
 static int16_t g_pose_store[POSE_SLOTS][FIGURE_TRANSFORM_MAX_POINTS * 3];
 static uintptr_t g_pose_key[POSE_SLOTS];
 static uint8_t g_pose_next;
@@ -42,6 +42,28 @@ static const int16_t (*model_resolve_packed(uintptr_t address, unsigned slot))[3
 static inline const int16_t (*model_resolve_pose(const void* pose, unsigned slot))[3] {
     uintptr_t address = (uintptr_t)pose;
     return address & FIGURE_POSE_TAG ? model_resolve_packed(address, slot) : (const int16_t (*)[3])pose;
+}
+
+// The pose between two of a clip (figure_play), and out of that of the clip before
+__attribute__((noinline)) static const int16_t (*model_smooth_pose(const Figure* f, int count))[3] {
+    static int16_t mixed[FIGURE_TRANSFORM_MAX_POINTS * 3], other[FIGURE_TRANSFORM_MAX_POINTS * 3];
+    const int16_t* a = &model_resolve_pose(f->pose, 4)[0][0];
+    int n = count * 3, t = f->clip_part, fade = f->fade * 32;
+    if((!t || f->clip_to == f->pose) && !fade) return (const int16_t (*)[3])a;
+    if(rom_is(a)){ rom_read(mixed, a, (unsigned)n * 2); a = mixed; }
+    if(t && f->clip_to != f->pose){
+        const int16_t* b = &model_resolve_pose(f->clip_to, 4)[0][0];
+        if(rom_is(b)){ rom_read(other, b, (unsigned)n * 2); b = other; }
+        for(int i = 0; i < n; i++) mixed[i] = (int16_t)(a[i] + ((b[i] - a[i]) * t >> 8));
+        a = mixed;
+    }
+    if(fade){
+        const int16_t* b = &model_resolve_pose(f->fade_from, 4)[0][0];
+        if(rom_is(b)){ rom_read(other, b, (unsigned)n * 2); b = other; }
+        for(int i = 0; i < n; i++) mixed[i] = (int16_t)(a[i] + ((b[i] - a[i]) * fade >> 8));
+        a = mixed;
+    }
+    return (const int16_t (*)[3])a;
 }
 
 static const FigureTriangle* model_triangles(const FigureHeader* f){

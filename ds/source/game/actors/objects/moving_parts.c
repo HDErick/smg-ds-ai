@@ -7,6 +7,8 @@
 #define PART_SINKS 90                    // goes down while Mario stands on it, until its switch is on
 #define PART_DEEPEST FX(260)
 #define PART_FALLS 91                    // knocked out by a meteor, so many ticks after its switch went on
+#define PART_LAND 92                     // a land of sand that two switches send up and down
+#define LAND_SIGN 119                    // ticks that it shakes before
 #define PART_METEOR 70                   // ticks that the meteor is seen
 #define PART_LOST 100                    // ticks of falling until it is gone
 typedef struct {
@@ -26,11 +28,11 @@ static bool g_parts_ready;
 #define PART_NEAR 48
 #define PART_AROUND FX(220)
 #define PART_FASTEST 150                 // units per tick that Mario and a platform can come closer to each other
-static EWRAM_BSS struct { int16_t part, count; uint32_t what; int16_t solid[PART_NEAR][9], facing[PART_NEAR][3]; } g_part_slots[PART_SLOTS];     // part: 0 none, or its number + 1
+static EWRAM_BSS struct { int16_t part, count; uint32_t what; int16_t solid[PART_NEAR][9], facing[PART_NEAR][4]; } g_part_slots[PART_SLOTS];     // part: 0 none, or its number + 1
 
 // The tables of this level, copied out of the cartridge: going back and forth between pages of it costs more than all the rest
 #define PART_SHAPES 24
-typedef struct { int16_t corner[9], facing[3]; } PartFace;
+typedef struct { int16_t corner[9], facing[4]; } PartFace;
 static EWRAM_BSS MovingPart g_part_rows[PARTS_MOST];
 static EWRAM_BSS PartShape g_part_shapes[PART_SHAPES];
 static PartFace* g_part_faces;            // of all its shapes; NULL: no room
@@ -48,6 +50,7 @@ static int parts_here(int* first){
     *first = part_first[level];
     return part_first[level + 1] - *first;
 }
+enum { LAND_TOP, LAND_SIGN_DOWN, LAND_DOWN, LAND_BOTTOM, LAND_SIGN_UP, LAND_UP };
 static void parts_start(int first, int count){
     memset(g_parts, 0, sizeof g_parts);
     g_parts_ready = true;
@@ -68,6 +71,7 @@ static void parts_start(int first, int count){
         s->way = 1;
         s->axis = p->axis;
         s->speed = p->turn;
+        if(p->axis == PART_LAND){ s->axis = p->second >= 0 ? LAND_TOP : LAND_BOTTOM; continue; }
         if(p->rail < 0) continue;
         v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
         int from = rail_get(p->rail)->args[4];
@@ -85,7 +89,7 @@ static void parts_start(int first, int count){
 static v3 part_at(const MovingPart* p, const PartState* s){
     if(p->axis >= PART_OF_BOSS){ v3 at, up, front; megaleg_part(p->axis - PART_OF_BOSS, &at, &up, &front); return at; }
     v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
-    if(p->axis == PART_SINKS || p->axis == PART_FALLS) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
+    if(p->axis == PART_SINKS || p->axis == PART_FALLS || p->axis == PART_LAND) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
     return p->rail >= 0 ? rail_position_at(p->rail, s->along) : at;
 }
 static bool part_is_there(const MovingPart* p, const PartState* s){
@@ -187,7 +191,7 @@ static void part_now(const MovingPart* p, const PartState* s, v3* at, v3* up, v3
     *at = V3(p->pos[0], p->pos[1], p->pos[2]);
     *up = v3_from_i16(p->up);
     *front = v3_from_i16(p->front);
-    if(p->axis == PART_SINKS || p->axis == PART_FALLS){ *at = part_at(p, s); return; }
+    if(p->axis == PART_SINKS || p->axis == PART_FALLS || p->axis == PART_LAND){ *at = part_at(p, s); return; }
     if(p->rail >= 0){
         *at = rail_position_at(p->rail, s->along);
         int how = rail_get(p->rail)->args[0];
@@ -205,6 +209,41 @@ static void part_now(const MovingPart* p, const PartState* s, v3* at, v3* up, v3
         if(s->axis != 2) *front = v3_direction14(v3_rotate_axis14(*front, axis, turn), *front);
     }
 }
+// Its place on the disc is the top one if it has a switch to go down, the lower one if not. The switch that sent it is off again when it is there
+static void land_tick(const MovingPart* p, PartState* s){
+    fx top = p->second >= 0 ? 0 : -FX(p->angle);
+    v3 at = part_at(p, s);
+    s->left++;
+    switch(s->axis){
+    case LAND_TOP: if(p->second >= 0 && switch_on(p->second)){ s->axis = LAND_SIGN_DOWN; s->left = 0; } break;
+    case LAND_BOTTOM: if(p->start >= 0 && switch_on(p->start)){ s->axis = LAND_SIGN_UP; s->left = 0; } break;
+    case LAND_SIGN_DOWN: case LAND_SIGN_UP:
+        sound_hold(SE_OJ_LV_DESERT_LAND_SIGN, at, 256, 128);
+        if(s->left % 40 == 1) camera_shake(0);
+        if(s->left >= LAND_SIGN){ s->axis++; s->left = 0; sound_play(SE_OJ_DESERT_LAND_MOVE_ST, at); camera_shake(1); }
+        break;
+    default: {
+        bool down = s->axis == LAND_DOWN;
+        int ticks = fx_max(down ? p->turn : p->stop, 1), gone = (int)((int64_t)FX(p->angle) * fx_min(s->left, ticks) / ticks);
+        s->along = down ? top + gone : top + FX(p->angle) - gone;
+        sound_hold(SE_OJ_LV_DESERT_LAND_MOVE, at, 256, 128);
+        if(s->left < ticks) break;
+        if(down ? p->start >= 0 : p->second >= 0) switch_set(down ? p->start : p->second, false);
+        sound_play(SE_OJ_DESERT_LAND_MOVE_ED, at);
+        s->axis = down ? LAND_BOTTOM : LAND_TOP;
+    }
+    }
+}
+static v3 land_moved(v3 at){                                  // how far the land under this place has gone from where the disc has it
+    int first = 0, count = parts_here(&first);
+    for(int i = 0; g_parts_ready && i < count; i++){
+        const MovingPart* p = &g_part_rows[i];
+        if(p->axis != PART_LAND || !part_is_there(p, &g_parts[i])) continue;
+        v3 base = V3(p->pos[0], p->pos[1], p->pos[2]);
+        if(v3_length_squared64(v3_sub(at, base)) < (uint64_t)FX(6000) * FX(6000)) return v3_sub(part_at(p, &g_parts[i]), base);
+    }
+    return V3(0, 0, 0);
+}
 static void moving_parts_tick(void){
     int first = 0, count = parts_here(&first);
     if(!count) return;
@@ -219,6 +258,8 @@ static void moving_parts_tick(void){
             int set = s->solid && !switch_on(p->start) ? part_set(i) : -1;
             if(set >= 0 && mover_carries_mario(set)) s->along = fx_min(s->along + (g_game.tick & 1), PART_DEEPEST);
             else s->along = fx_max(s->along - 1, 0);
+        } else if(p->axis == PART_LAND){
+            if(there && g_game.scene == SCENE_PLAY) land_tick(p, s);
         } else if(p->axis == PART_FALLS){
             if(there && g_game.scene == SCENE_PLAY && switch_on(p->start)){
                 int fallen = ++s->left - p->stop;
@@ -304,11 +345,12 @@ static void moving_parts_figures(const CameraView* view){
             v3 from = v3_direction14(v3_add(v3_add(ahead, v3_scale14(side, 12000)), v3_scale14(top, 6000)), top);
             v3 spot = v3_add(at, v3_scale14(from, FX(70) * left));
             Figure* m = view_sphere_visible(view, spot, FX(150)) ? extra_figure(figure_meteor, spot, top, v3_neg(from)) : NULL;
-            if(m) extra_figure_show(m);
+            if(m){ extra_figure_show(m); fire_at(FIRE_METEOR, spot, v3_scale14(from, -V16(70)), top, v3_neg(from), 64); }
         }
         fx away = fx_max(fx_max(fx_abs(d.x), fx_abs(d.y)), fx_abs(d.z)) - FX(shape->reach);
         if((away < FX(4000)) != (pass == 0) || away > FX(14000) || !view_sphere_visible(view, at, FX(shape->reach))) continue;
         part_now(p, s, &at, &up, &front);
+        if(p->axis == PART_LAND && (s->axis == LAND_SIGN_DOWN || s->axis == LAND_SIGN_UP)) at = v3_add(at, v3_scale14(up, s->left & 2 ? FX(7) : -FX(7)));
         Figure* f = extra_figure(shape->figure, at, up, front);
         if(!f) return;
         f->scale = V3(64 * shape->size, 64 * shape->size, 64 * shape->size);

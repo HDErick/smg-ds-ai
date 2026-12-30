@@ -70,10 +70,11 @@ static void jr_shoot(const Actor* a, bool bill){
 }
 static void jr_burst(int i, fx reach){
     v3 at = g_jr.shot[i].at;
+    bool bill = g_jr.shot[i].bill;
     g_jr.shot[i].age = 0;
     camera_shake(1);
     audio_play_effect(SFX_METBO_EXPLODE, 3);
-    if(hazard_near(at, reach + C_BODY_RADIUS)) mario_damage(at, 1);
+    if(hazard_near(at, reach + C_BODY_RADIUS)){ if(bill) mario_damage(at, 1); else mario_receive_enemy_attack_fire(at); }        // his shells are fire
 }
 static void jr_shots_tick(void){
     for(int i = 0; i < JR_SHOTS; i++){
@@ -108,7 +109,7 @@ static void bowserjr_think(Actor* a){
     switch(a->state){
     case JR_AWAY:
         if(!jr_mario_on_deck() || !p->on_ground) return;
-        audio_play_music(MUSIC_MBGM_BOSS_04);
+        audio_play_music(MUSIC_BOSS_06_A);
         boss_restart_here(0, 1);
         actor_set_state(a, JR_COMES, ANIM_BOWSERJR_WAIT);
         a->position = v3_add(rest, V3(0, -FX(6000), FX(1800)));
@@ -144,6 +145,7 @@ static void bowserjr_think(Actor* a){
         a->front = v3_tangent14(a->front, a->up, a->front);
         if(a->timer == 100) actor_set_anim(a, ANIM_BOWSERJR_ANGRY);
         if(a->timer < 190) return;
+        if(a->health == JR_HITS - 1) audio_play_music(MUSIC_BOSS_06_B);
         a->up = V3(0, 0, N14_ONE);
         a->front = v3_tangent14(a->front, a->up, V3(0, N14_ONE, 0));
         actor_set_state(a, JR_HOVERS, ANIM_BOWSERJR_WAIT);

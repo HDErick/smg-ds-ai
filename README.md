@@ -6,12 +6,13 @@ It targets a **regular DS** (4 MB of memory), not only the DSi.
 The game code is the one from smg-gba. This fork replaces its software renderer with the 3D hardware of the DS and adds:
 
 - 256x192 picture, 2D hardware for skies, fades and the HUD
-- more detailed Mario (also as Bee, Fire, Ice and Cosmic Mario), Rosalina, bosses, pipes, objects and enemies, and a longer draw distance
+- more detailed Mario (also as Bee, Fire, Ice, Boo, Spring and Cosmic Mario), Rosalina, bosses, pipes, objects and enemies, and a longer draw distance
 - the original's painted light and shadows on the levels, and rounder ground
 - the glowing energy ball of the Comet Observatory
-- a title screen, six save files, and galaxies, domes and comets that open up as in the original
-- the stylus as star pointer, and the menus on the lower screen
-- music and up to four sound effects at once on the DS sound hardware
+- the skies, fire and smoke of the original, and its see-through star ball and bubble
+- the original's title screen and choice of a file, in 3D on both screens, with its music and sounds; six save files; and galaxies, domes and comets that open up as in the original
+- the stylus as star pointer, and the menus of the game itself on the lower screen
+- all 74 music tracks of the original, each where it belongs, and sound effects that last, follow what makes them and fade with distance
 
 **This project contains only code. It contains no assets.** Every model, texture, sound and line of text is made on your computer
 from your own copy of the game during the build. No ROM is offered here: please don't ask for one, and don't share the `.nds` you build,
@@ -29,7 +30,7 @@ The DS port was written with an AI assistant (Claude), hence the name.
 ## What you need
 
 - YOUR OWN PERSONAL legal dump of **SMG (USA)** as an `.iso` file
-- about 8 GB of free space: 4.7 GB for the dump, 1 GB for the build, the rest for the tools
+- about 10 GB of free space: 4.7 GB for the dump, 3 GB for the build (half of it films), the rest for the tools
 - [devkitPro](https://devkitpro.org/wiki/Getting_Started) with the packages `gba-dev` and `nds-dev`
   (the DS version is built from the finished GBA version, so both are needed)
 - `git`, `make`, `python3` and a C compiler for your own computer. No extra Python packages are needed
@@ -96,8 +97,18 @@ The Linux, WSL and macOS ways use the same scripts, but the DS build has not bee
 
    With `make -j4 ds` some steps run at the same time.
 
-The result is **`ds/smg-ds.nds`** (about 39 MB). The first build takes about 15 minutes: it downloads the disc tool `nodtool`,
+The result is **`ds/smg-ds.nds`** (about 173 MB). The first build takes the better part of an hour: it downloads the disc tool `nodtool`,
 unpacks and checks your disc, builds the GBA version, and converts everything for the DS. Later builds only repeat what changed.
+`FILMS=none make ds` leaves out the films of the ending and the credits, which saves 6 MB.
+
+To try any level at once, build `smg-ds-test.nds`, in `ds/`: `OUT=smg-ds-test DEFS=-DTEST_MENU bash build.sh`. Everything is open in
+it and START opens a test menu: Choose level, then a mission (LEFT and RIGHT turn the pages); Jump to planet / point; Power-ups;
+Test options such as no damage; Play as Mario or Luigi. It has a save file of its own.
+
+**Compare models** in that menu shows each enemy, character and object in up to four versions: the GBA version's figure, the same rounded off, the original's
+converted automatically, and that with more detail. LEFT and RIGHT change the version, UP and DOWN the figure, A chooses (again: takes it back), L and R change
+the animation, SELECT shows them side by side, START lists your choices, the stylus turns the figure. The choices go into `figures.json` on the SD card; put that
+file into `ds/` and build again, and the game uses them.
 
 `make` alone builds the GBA version (`build/galaxy.gba`); see [README-GBA.md](README-GBA.md). `make clean` removes everything that was built.
 
@@ -115,9 +126,9 @@ Without one the game runs, but the lower screen says that nothing is saved.
 | B | Spin |
 | R | Crouch |
 | L + D-pad | Camera |
-| Stylus | Star pointer: collects star bits; hold it on a Pull Star to fly there |
+| Stylus | Star pointer: touch star bits to collect them; hold it on a Pull Star to fly there (nothing is picked by itself) |
 | Stylus + L | Shoot star bits |
-| START | Menu |
+| START | Menu; in films and credits: skip |
 
 ## When something goes wrong
 
@@ -130,15 +141,22 @@ Without one the game runs, but the lower screen says that nothing is saved.
 
 ## How the DS version is put together
 
-- `src/`, `tools/`, `asset_construction/`: the GBA version, unchanged except for one fix in `tools/asset_compiler/main.c`
+- `src/`, `tools/`, `asset_construction/`: the GBA version, unchanged except for a fix in `tools/asset_compiler/main.c` and room for more kinds of objects in `tools/asset_compiler/stage_extras.c`
 - `ds/build.sh`: copies `src/`, lays `ds/source/game/` over it, applies the small edits in `ds/tools/patch_game.py`, compiles and packs the `.nds`
 - `ds/source/ds/`: the DS side: 3D and 2D drawing, sound, saving, and cartridge data loaded on demand
 - `ds/tools/convert.py`: levels to DS display lists and textures
+- `ds/tools/pictures.c`, `ds/tools/room.py`: share the texture memory among the pictures of a level, and check that every level fits together with its characters
 - `ds/tools/light.py`, `ds/tools/light.c`: the light and shadows painted on the original levels, carried over to the DS ones
 - `ds/tools/hires.py`, `ds/tools/objects.py`: the more detailed characters, objects and enemies, from your disc
 
 - `ds/tools/galaxy.py`, `ds/tools/reduce.c`, `ds/tools/tables.py`: galaxies that the GBA version does not have, from your disc, with their polygons reduced automatically
 - `ds/galaxies.json`: the list of those galaxies
+- `ds/tools/entrances.py`: puts the original dome entrances into the Observatory, instead of the GBA version's hand-made ones
+- `ds/tools/music.py`, `ds/tools/music_areas.py`: the music, and where in a level it changes
+- `ds/tools/sounds.py`, `ds/sounds.json`: sound effects by the original's names
+- `ds/tools/skies.py`, `ds/tools/fires.py`, `ds/tools/cards.py`: skies, fire and smoke, and flat pictures that always face the camera
+- `ds/tools/menu.py`, `ds/tools/menu_sounds.py`, `ds/source/ds/menu.c`: title and choice of a file
+- `ds/tools/films.py`, `ds/tools/film.c`, `ds/source/ds/film.c`: the films of the ending and the credits, made very small, and their player
 
 ### Adding a galaxy
 

@@ -54,7 +54,7 @@ static void fire_bar_think(Actor* a){
         for(int ball = 0; ball < balls; ball++){
             v3 at = fire_bar_ball(a, row, ball);
             if(!hazard_near(at, FX(35) + C_BODY_RADIUS)) continue;
-            mario_damage(at, 1);
+            mario_receive_enemy_attack_fire(at);
             return;
         }
 }
@@ -129,7 +129,7 @@ static void geyser_think(Actor* a){
     v3 flat = v3_reject14(d, a->up);
     fx wide = FX(90) * s[0] / 256 + C_BODY_RADIUS / 2;
     if(high < -FX(50) || high > mul14(FX(1000) * s[1] / 256, size) || fx_abs(flat.x) > wide || fx_abs(flat.y) > wide || fx_abs(flat.z) > wide) return;
-    if(v3_length_squared64(flat) < (uint64_t)((int64_t)wide * wide)) mario_damage(a->position, 1);
+    if(v3_length_squared64(flat) < (uint64_t)((int64_t)wide * wide)) mario_receive_enemy_attack_fire(a->position);
 }
 
 static void hazards_figures(const CameraView* view){
@@ -142,9 +142,7 @@ static void hazards_figures(const CameraView* view){
             for(int ball = 0; ball < fire_bar_balls(a); ball++){
                 v3 at = fire_bar_ball(a, row, ball);
                 if(!view_sphere_visible(view, at, FX(80))) continue;
-                Figure* f = extra_figure(figure_fire_bar_ball, at, a->up, a->front);
-                if(!f) return;
-                extra_figure_show(f);
+                card_at(CARD_EMBER, at, 64, 0, 0);
             }
     }
 }
@@ -152,7 +150,6 @@ static void hazards_figures(const CameraView* view){
 // --- nozzle that blows fire along the ground. args turn (degrees), ticks between, ticks it burns ------------------------------
 enum { NOZZLE_REST = 64, NOZZLE_READY, NOZZLE_BURN, NOZZLE_END };
 #define NOZZLE_REACH 500
-#define NOZZLE_BALLS 5
 static fx nozzle_reach(const Actor* a){                       // how far the fire comes now
     if(a->state == NOZZLE_BURN) return a->timer < 25 ? 0 : FX(50) + FX(NOZZLE_REACH - 50) * fx_min(a->timer - 25, 70) / 70;
     return a->state == NOZZLE_END ? FX(NOZZLE_REACH) * (50 - fx_min(a->timer, 50)) / 50 : 0;
@@ -181,7 +178,7 @@ static void nozzle_think(Actor* a){
     v3 mouth = nozzle_mouth(a);
     fx along = fx_clamp(v3_dot14(v3_sub(mario_centre(), mouth), a->target), FX(50), fx_max(reach, FX(50)));
     v3 at = v3_add(mouth, v3_scale14(a->target, along));
-    if(hazard_near(at, FX(50) + C_BODY_RADIUS)) mario_damage(at, 1);
+    if(hazard_near(at, FX(50) + C_BODY_RADIUS)) mario_receive_enemy_attack_fire(at);
 }
 static void nozzle_figures(const CameraView* view){
     for(int i = 0; i < g_game.actor_count; i++){
@@ -189,12 +186,7 @@ static void nozzle_figures(const CameraView* view){
         if(!a->active || a->type != OBJ_FIREPRESSURERADIATE) continue;
         fx reach = nozzle_reach(a);
         if(!reach || !hazard_near(a->position, FX(6000))) continue;
-        for(int k = 0; k < NOZZLE_BALLS; k++){
-            v3 at = v3_add(nozzle_mouth(a), v3_scale14(a->target, reach * ((k * 16 + a->timer * 2) % (NOZZLE_BALLS * 16)) / (NOZZLE_BALLS * 16)));
-            if(!view_sphere_visible(view, at, FX(80))) continue;
-            Figure* f = extra_figure(figure_fire_bar_ball, at, a->up, a->front);
-            if(!f) return;
-            extra_figure_show(f);
-        }
+        // its flame goes to the side of the model, 660 units at full length
+        fire_at(FIRE_NOZZLE, nozzle_mouth(a), V3(0, 0, 0), a->up, v3_cross14(a->target, a->up), 64 * reach / FX(NOZZLE_REACH));
     }
 }

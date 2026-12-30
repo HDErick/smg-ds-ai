@@ -326,16 +326,24 @@ def fit(name, targets, frames, rest_sources, rest_targets, source_bones, target_
 
 
 # --- Mario, with and without his bee suit, and his ghost -------------------------------------------------------------
-# materials: 0 body, 1 cap, 2 eyelids, 3 4 eyeballs, 5 face, then hair and hands; the bee has a fur collar before those
-COMMON = [("mario_eyeLid.0", 32, 32), ("MarioEyeBall", 64, 64), ("MarioFace", 64, 64), ("MarioHair", 32, 32), ("MarioHand", 32, 64)]
+# materials: 0 body, 1 cap, 2 eyelids, 3 4 eyeballs (both painted onto the face), 5 face, then hair and hands; the bee has a fur collar before those
+# small pieces that would vanish among the rest: material, where they lie in its picture, triangles of each
+DETAILS = [(0, (0.53, 0.70, 0.79, 0.97), 14), (5, (0.02, 0.37, 0.67, 0.85), 16)]          # the yellow buttons, the eyebrows
+LUIGI_DETAILS = [DETAILS[0], (5, (0.0, 0.49, 0.52, 0.72), 16)]
+COMMON = [("MarioFace", 128, 128), ("MarioHair", 32, 32), ("MarioHand", 32, 64)]
 CHARACTERS = {
-    "mario": dict(source="ObjectData/Mario.arc:mario.bdl", target=640, importance={1: 1.6, 2: 12.0, 3: 60.0, 4: 60.0, 5: 3.0, 6: 1.5},
+    "mario": dict(source="ObjectData/Mario.arc:mario.bdl", target=640, importance={1: 1.6, 5: 4.0, 6: 1.5},
                   pictures=[("MarioBody.0", 128, 64), ("MarioCap.0", 64, 32)] + COMMON + [("MarioBody.2", 128, 64), ("MarioCap.2", 64, 32)],
-                  image_of={0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6, 8: 6}, fire=(7, 8)),
-    "mariobee": dict(source="ObjectData/BeeMario.arc:beemario.bdl", target=660, importance={1: 1.6, 2: 12.0, 3: 60.0, 4: 60.0, 5: 3.0, 7: 1.5},
+                  image_of={0: 0, 1: 1, 5: 2, 6: 3, 7: 4, 8: 4}, fire=(5, 6)),
+    "mariobee": dict(source="ObjectData/BeeMario.arc:beemario.bdl", target=660, importance={1: 1.6, 5: 4.0, 7: 1.5},
                      pictures=[("BeeMarioBody", 128, 64), ("BeeMarioCap", 64, 32)] + COMMON + [("FurCollar_vBody", 32, 32)],
-                     image_of={0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 7, 7: 5, 8: 6, 9: 6}, wings=True),
+                     image_of={0: 0, 1: 1, 5: 2, 6: 5, 7: 3, 8: 4, 9: 4}, wings=True),
     "ghostmario": dict(source="ObjectData/Mario.arc:mario.bdl", target=480, importance={5: 2.0}, pictures=None, image_of={})}
+# Luigi's skeleton and pictures are laid out like Mario's, so he moves by the points of the game's Mario. of: whose; the sizes of
+# the pictures have to stay the same, because the one takes the other's place in the texture memory
+CHARACTERS |= {name: dict(CHARACTERS[of], of=of, source="ObjectData/" + source, target=CHARACTERS[of]["target"] + more) for name, of, source, more in (
+    ("luigi", "mario", "Luigi.arc:luigi.bdl", 30), ("luigibee", "mariobee", "BeeLuigi.arc:beeluigi.bdl", 20), ("ghostluigi", "ghostmario", "Luigi.arc:luigi.bdl", 0))}
+LUIGI_MOVES = "luigirun luigijump luigijumproll luigijumpback luigirunend luigispin luigispinground luigispaceflyshort luigiwait".split()      # instead of Mario's
 WINGS = 9                     # of the last 15 points of the game's bee: two wings and their blur; the feelers are part of the cap here
 
 
@@ -359,15 +367,75 @@ def png(path):
     return w, h, bytes(out)
 
 
+def painted_face(mesh, face, layers, w, h):
+    """The face's picture with what lies on it: layers = {material: (its picture, size)}, the upper ones first. The original has
+    eyelids and irises as surfaces of their own just in front of the face; once simplified they would sink into it."""
+    out, done = bytearray(face), set(); over = []
+    for m, (px, lw, lh) in layers.items():
+        for f in mesh.faces:
+            if f[0][1] == m: a, b, c = (mesh.pos[q[0]] for q in f); over.append((m, a, sub(b, a), sub(c, a), [q[2] for q in f], px, lw, lh))
+    rank = list(layers)
+    def seen(p, n):
+        best = None
+        for m, a, u, v, uv, px, lw, lh in over:                   # where the line through p along n meets the triangle
+            q = cross(n, v); det = dot(u, q)
+            if abs(det) < 1e-9: continue
+            s = sub(p, a); x = dot(s, q) / det; r = cross(s, u); y = dot(n, r) / det
+            if x < -0.02 or y < -0.02 or x + y > 1.02 or not -0.4 < dot(v, r) / det < 5.0 or best and rank.index(m) >= best[0]: continue
+            tu, tv = (uv[0][k] + x * (uv[1][k] - uv[0][k]) + y * (uv[2][k] - uv[0][k]) for k in (0, 1))
+            i = (min(math.floor(tv % 1.0 * lh), lh - 1) * lw + min(math.floor(tu % 1.0 * lw), lw - 1)) * 4
+            if px[i + 3] > 127: best = rank.index(m), px[i:i + 3]
+        return best and best[1]
+    lo, hi = [[g(mesh.pos[c[0]][k] for f in mesh.faces if f[0][1] in layers for c in f) + d for k in range(3)] for g, d in ((min, -3), (max, 3))]
+    for f in mesh.faces:
+        p = [mesh.pos[c[0]] for c in f]
+        if f[0][1] != 5 or any(max(q[k] for q in p) < lo[k] or min(q[k] for q in p) > hi[k] for k in range(3)): continue
+        n = unit(cross(sub(p[1], p[0]), sub(p[2], p[0]))); t = [(c[2][0] * w, c[2][1] * h) for c in f]
+        area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])
+        if abs(area) < 1e-6: continue
+        for y in range(math.floor(min(q[1] for q in t)) - 1, math.floor(max(q[1] for q in t)) + 2):              # Luigi's lies over several repeats of the picture
+            for x in range(math.floor(min(q[0] for q in t)) - 1, math.floor(max(q[0] for q in t)) + 2):
+                a, b = x + 0.5 - t[0][0], y + 0.5 - t[0][1]
+                i = (a * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * b) / area; j = ((t[1][0] - t[0][0]) * b - a * (t[1][1] - t[0][1])) / area
+                inside = min(i, j, 1 - i - j); at = y % h * w + x % w
+                if inside < -0.15 or at in done or max(face[at * 4:at * 4 + 3]) < 110: continue     # not onto the moustache
+                if inside >= 0: done.add(at)
+                c = seen(tuple(p[0][k] + i * (p[1][k] - p[0][k]) + j * (p[2][k] - p[0][k]) for k in range(3)), n)
+                if c: out[at * 4:at * 4 + 3] = c
+    return bytes(out)
+
+
+def details(mesh, small):
+    """Takes the buttons and eyebrows out of the mesh and simplifies each of them on its own, a little further out than they were"""
+    up, pieces, kept = {}, {}, []
+    def top(p):
+        while up.setdefault(p, p) != p: p = up[p]
+        return p
+    key = lambda c: tuple(round(x, 2) for x in mesh.pos[c[0]])
+    for f in mesh.faces:
+        for c in f[1:]: up[top(key(c))] = top(key(f[0]))
+    for f in mesh.faces: pieces.setdefault((top(key(f[0])), f[0][1]), []).append(f)
+    rest = []
+    for (_, m), piece in pieces.items():
+        many = next((n for k, (u0, u1, v0, v1), n in small if k == m and all(u0 < c[2][0] < u1 and v0 < c[2][1] < v1 for f in piece for c in f)), None)
+        if many is None: rest += piece; continue
+        mesh.faces = piece; mesh.simplify(many, 0.0, {}); kept += mesh.faces
+        for p in {c[0] for f in mesh.faces for c in f}: mesh.pos[p] = tuple(x + 0.7 * n for x, n in zip(mesh.pos[p], mesh.normal[p]))
+    mesh.faces = rest
+    return kept
+
+
 def character(name):
-    this = CHARACTERS[name]
+    this = CHARACTERS[name]; of = this.get("of", name)
     data = dump.load(this["source"])
     model = J.Model(data); mesh = Mesh(model)
-    first = len(mesh.faces)
-    mesh.simplify(this["target"], 24.0 if this["pictures"] else 0.0, this["importance"])
-    # eyes and lids lie close to the face: with fewer corners they would sink into it
-    for p, ahead in {c[0]: {2: 1.1, 3: 0.8, 4: 0.8}[c[1]] for f in mesh.faces for c in f if c[1] in (2, 3, 4)}.items():
-        x, y, z = mesh.pos[p]; mesh.pos[p] = (x, y, z + ahead)
+    first = len(mesh.faces); painted = None
+    if this["pictures"]:
+        heads = GX.j3d_texture_headers(data); pic = lambda n: (lambda w, h, px: (px, w, h))(*GX.bti_levels(data, heads[model.texture_names.index(n)], False)[0])
+        px, w, h = pic("MarioFace"); painted = painted_face(mesh, px, {2: pic("mario_eyeLid.0"), 3: pic("MarioEyeBall"), 4: pic("MarioEyeBall")}, w, h)
+        mesh.faces = [f for f in mesh.faces if f[0][1] not in (2, 3, 4)]
+    small = details(mesh, DETAILS if of == name else LUIGI_DETAILS) if this["pictures"] else []
+    mesh.simplify(this["target"], 24.0 if this["pictures"] else 0.0, this["importance"]); mesh.faces += small
     used = sorted({c[0] for f in mesh.faces for c in f}); number = {p: i for i, p in enumerate(used)}
     per = {}
     for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
@@ -375,20 +443,29 @@ def character(name):
 
     pak = read_pak(os.path.join(GBA, "asset_construction/mario_figure/mario_figure.pak")); meta = json.loads(pak["meta.json"])
     corrections = [(c[0], tuple(x / 1e10 for x in c[1:4]), tuple(x / 1e7 for x in c[4:7])) for c in meta["corrections"]]
-    src = MF.Sources(dump, corrections)
-    folder = os.path.join(GBA, "build/constructed/assets/figures", name)
+    src = body = MF.Sources(dump, corrections)
+    if of != name:                                                # the same animations on his own skeleton
+        body = MF.Sources(dump, []); body.mario = MF.Model(data); body.corr = {j: body.mario.correction(j, MF.rotvec_matrix(r, t)) for j, r, t in corrections}
+    folder = os.path.join(GBA, "build/constructed/assets/figures", of)
     def lines(n, tag): return [l.split()[1:] for l in open(os.path.join(folder, n)) if l.startswith(tag + " ")]
     def load(n): return [tuple(map(float, l)) for l in lines(n, "v")][:140]          # the bee's wings and feelers come after
     sources, targets, k = [], [], 0
-    for clip, n, group, bck, start, step in (c[:6] for c in meta["figures"][name]):
+    for clip, n, group, bck, start, step in (c[:6] for c in meta["figures"][of]):
         for i in range(n):
             k += 1
-            if i and k % (17 if name == "mario" else 7): continue   # the first key of every clip, and some of the others
-            pose = src.pose(bck, start + i * step)
+            if i and k % (17 if of == "mario" else 7): continue   # the first key of every clip, and some of the others
+            pose = body.pose(bck, start + i * step)
             sources.append(load("k_%s_%02d.obj" % (clip, i)))
             targets.append([MF.skin(pose, list(mesh.skin[p]), list(mesh.skin[p].values()), tuple(x * SCALE for x in mesh.pos[p])) for p in used])
+    if name == "luigi":                                           # and those that only he has
+        flat = [round(x * 1e5) for p in load("mario_base.obj") for x in p]; groups = MF.Builder(src, meta).groups({"mario": flat})
+        for clip in LUIGI_MOVES:
+            many = src.bck(clip).frame_count; spec = {"clips": {clip: {"group": 0, "bck": clip, "start": 0, "step": many / 9}}}
+            for i in range(9):
+                v = MF.predict_key_values(src, groups, spec, clip, i); sources.append([tuple(v[q:q + 3]) for q in range(0, len(v), 3)]); pose = body.pose(clip, i * many / 9)
+                targets.append([MF.skin(pose, list(mesh.skin[p]), list(mesh.skin[p].values()), tuple(x * SCALE for x in mesh.pos[p])) for p in used])
     main = lambda bones, weights: max(zip(weights, bones))[1]
-    links, _ = fit(name, targets, sources, load(name + "_base.obj"), [tuple(x * SCALE for x in mesh.pos[p]) for p in used],
+    links, _ = fit(name, targets, sources, load(of + "_base.obj"), [tuple(x * SCALE for x in mesh.pos[p]) for p in used],
                 [main(b, [q / 1e8 for q in w] + [1 - sum(w) / 1e8]) for b, w, _ in meta["groups"]["0"]],
                 [main(list(mesh.skin[p]), list(mesh.skin[p].values())) for p in used])
     points = [game(mesh.pos[p]) for p in used]
@@ -398,7 +475,7 @@ def character(name):
         names = model.texture_names; heads = GX.j3d_texture_headers(data)
         def picture(n, tw, th):
             w, h, px = GX.bti_levels(data, heads[names.index(n)], False)[0]
-            return shrink(px, w, h, tw, th)
+            return shrink(painted if n == "MarioFace" else px, w, h, tw, th)
         images = [picture(*w) for w in wanted]
         if this.get("wings"):
             w, h, px = png(os.path.join(folder, "mariobeeparts.png")); wanted = wanted + [("parts", w * 2, h * 2)]; images.append(twice(px, w, h))
@@ -406,7 +483,7 @@ def character(name):
         words = []
         for (_, w, h), im in zip(wanted, images):
             words.append(len(texels) >> 3 | (w.bit_length() - 4) << 20 | (h.bit_length() - 4) << 23 | 4 << 26); texels += im
-        words[2] |= 1 << 29                                       # the eyelids have holes for the eyes
+        for k in {i for m, i in image_of.items() if any(f[0][1] == m and not -0.1 < v < 1.1 for f in mesh.faces for c in f for v in c[2])}: words[k] |= 3 << 16      # repeats
         def frost(c):
             l = (c[0] * .3 + c[1] * .5 + c[2] * .2) / 255; l = l ** 0.7
             return (0.16 + 0.80 * l, 0.42 + 0.56 * l, 0.66 + 0.34 * l)
@@ -419,15 +496,14 @@ def character(name):
         n = mesh.normal[c[0]]; l = 0.80 + 0.17 * n[1] + 0.09 * n[2]
         if not wanted: return number[c[0]], max(0, min(31, round(l * 31))) * 0x421, sky(points[number[c[0]]])
         i = image_of[c[1]]; _, w, h = wanted[i]
-        if i in (2, 3): l = 1.0
         return number[c[0]], max(0, min(31, round(l * 31))) * 0x421, (round(c[2][0] * w * 16) & 0xFFFF) | (round(c[2][1] * h * 16) & 0xFFFF) << 16
     for i in range(len(set(image_of.values())) or 1):
         tris = [tuple(corner(c) for c in f) for f in mesh.faces if not wanted or image_of[f[0][1]] == i]
         fire = words[this["fire"][i]] if "fire" in this and i < 2 else words[i] if wanted else 0
         groups.append(((words[i], fire, words[i]) if wanted else (0, 0, 0), strips(tris)))
     if this.get("wings"):                                         # flat triangles with cut-out pictures, seen from both sides
-        uv = [tuple(map(float, l)) for l in lines(name + "_base.obj", "vt")][-15:]; at = len(points); runs = []
-        base = [tuple(map(float, l)) for l in lines(name + "_base.obj", "v")][140:140 + WINGS]
+        uv = [tuple(map(float, l)) for l in lines(of + "_base.obj", "vt")][-15:]; at = len(points); runs = []
+        base = [tuple(map(float, l)) for l in lines(of + "_base.obj", "v")][140:140 + WINGS]
         for k in range(WINGS):
             points.append(tuple(round(x * 1000) for x in (-base[k][0], base[k][2], base[k][1]))); links.append([(140 + k, 4096)] + [(0, 0)] * (LINKS - 1))
         for t in range(0, WINGS, 3):
@@ -556,7 +632,7 @@ def paint_and_write(name, this, mesh, used, links, sources, files):
     image_of, looks, number = this["image_of"], this.get("looks", 1), {p: i for i, p in enumerate(used)}
     images, of = [], {n: (data, GX.j3d_texture_headers(data)[k]) for data, textures in files[::-1] for k, n in enumerate(textures)}
     for n, tw, th in this["pictures"]:
-        w, h, px = GX.bti_levels(*of[n], False)[0]
+        w, h, px = GX.bti_levels(*of[n], False)[0]; px = this.get("painted", {}).get(n, px)
         if len(images) in this.get("over", ()): px = bytes(255 if k & 3 == 3 else (v * px[k | 3] + 255 * (255 - px[k | 3])) // 255 for k, v in enumerate(px))      # an iris over white
         images.append(shrink(px, w, h, tw, th))
         if len(images) - 1 not in this.get("holes", ()): images[-1] = [c or tuple(px[k * 4:k * 4 + 3]) for c, k in zip(images[-1], ((y * h // th) * w + x * w // tw for y in range(th) for x in range(tw)))]
@@ -589,12 +665,18 @@ def paint_and_write(name, this, mesh, used, links, sources, files):
 
 # --- the bosses that only the DS version has (bosses.py) ---------------------------------------------------------------
 def animated(name):
-    this = dict(B.BOSSES[name]); skeleton = B.Skeleton(dump, this["model"], this.get("rider")); mesh = skeleton.mesh(sys.modules[__name__]); mesh.faces = [f for f in mesh.faces if f[0][1] not in this.get("leave", ())]; first = len(mesh.faces)
+    this = dict(B.BOSSES[name]); skeleton = B.Skeleton(dump, this["model"], this.get("rider"), this.get("moves")); mesh = skeleton.mesh(sys.modules[__name__]); mesh.faces = [f for f in mesh.faces if f[0][1] not in this.get("leave", ())]; first = len(mesh.faces)
     even = this.get("even", {})                             # the picture laid on by place, over so many units: no seams, so fewer triangles do
     mesh.faces = [tuple((p, m, (round((mesh.pos[p][0] * 0.6 + mesh.pos[p][2]) / even[m], 4), round(-mesh.pos[p][1] / even[m], 4)) if m in even else uv) for p, m, uv in f) for f in mesh.faces]
     if "crumbs" in this: mesh.faces = B.without_crumbs(mesh.faces, mesh.pos, *this["crumbs"])
-    names = [n for n, _, _ in this["pictures"]]; this["image_of"] = {m: names.index(skeleton.picture(m)) for m in {f[0][1] for f in mesh.faces}}
-    mesh.simplify(this["target"], 60.0, this["importance"]); used = sorted({c[0] for f in mesh.faces for c in f}); per = {}
+    small = []; mirror = this.get("mirror", {}); round_it = lambda n: (round(n[0] / 2 + 0.5, 3), round(0.5 - n[1] / 2, 3))
+    if "face" in this:
+        heads = GX.j3d_texture_headers(skeleton.data); pic = lambda n: (lambda w, h, px: (px, w, h))(*GX.bti_levels(skeleton.data, heads[skeleton.model.texture_names.index(n)], False)[0])
+        px, w, h = pic("MarioFace"); this["painted"] = {"MarioFace": painted_face(mesh, px, {2: pic("mario_eyeLid.0"), 3: pic("MarioEyeBall"), 4: pic("MarioEyeBall")}, w, h)}
+        mesh.faces = [f for f in mesh.faces if f[0][1] not in (2, 3, 4)]; small = details(mesh, LUIGI_DETAILS if "luigi" in name else DETAILS)
+    mesh.faces = [tuple((p, m, round_it(mesh.normal[p]) if m in mirror else uv) for p, m, uv in f) for f in mesh.faces]
+    names = [n for n, _, _ in this["pictures"]]; this["image_of"] = {m: names.index(mirror.get(m) or skeleton.picture(m)) for m in {f[0][1] for f in mesh.faces + small}}
+    mesh.simplify(this["target"], 60.0, this["importance"]); mesh.faces += small; used = sorted({c[0] for f in mesh.faces for c in f}); per = {}
     for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
     print("%s: %d of %d triangles, %d points; per material %s" % (name, len(mesh.faces), first, len(used), sorted(per.items())))
     folder = os.path.join(os.environ.get("G", "build/galaxies"), "figures", "assets", "figures", name)
@@ -653,8 +735,39 @@ def core():
     with open(os.path.join(OUT, "core.bin"), "wb") as f: f.write(looks + texels)
 
 
-WHAT = sys.argv[3:] or ["mario", "mariobee", "ghostmario", "pipe", "core"] + list(FITTED) + list(B.BOSSES)
+# --- the rings of water that rays swim in: surface, trough from inside and from outside, flag; see gx_ring in render.c -------
+def oceanring():
+    """Four pictures with their palettes of 16 colours. The original lays two moving layers of one picture over each other and lets only
+    their bright spots through; here both are in the picture, which moves as a whole"""
+    def bti(arc, name):
+        for p, b in dump.arc("ObjectData/%s.arc" % arc).files:
+            if p.split("/")[-1].lower() == name.lower() + ".bti": return GX.bti_levels(b, 0, False)[0]
+        sys.exit("no picture " + name)
+    def smooth(picture, x, y):                                 # its first channel between the dots, 0 to 1
+        w, h, px = picture; x -= 0.5; y -= 0.5; i, j = math.floor(x), math.floor(y); s, t = x - i, y - j; v = lambda a, b: px[(b % h * w + a % w) * 4] / 255
+        return (v(i, j) * (1 - s) + v(i + 1, j) * s) * (1 - t) + (v(i, j + 1) * (1 - s) + v(i + 1, j + 1) * s) * t
+    lerp = lambda a, b, t: tuple(x + (y - x) * t for x, y in zip(a, b)); palettes, texels = b"", b""
+    water, inside, shine, flag = bti("WaterWave", "Water"), bti("OceanRing", "WaterPipeInside"), bti("OceanRing", "WaterPipeHighLight"), bti("FlagSurfing", "FlagSurfing")
+    def steps(w, h, value, colours, bits):                      # a picture that goes from one colour to the next
+        top = len(colours) - 1; v = [min(top, max(0, round(value(x, y) * top))) for y in range(h) for x in range(w)]; n = 8 // bits
+        return [rgb15(c) for c in colours], bytes(sum(v[i + k] << bits * k for k in range(n)) for i in range(0, len(v), n))
+    level = [(smooth(water, (x + 0.5) / 2, (y + 0.5) / 2) + smooth(water, (x + 0.5) / 2 + 47, (y + 0.5) / 2 + 29)) / 2 for y in range(256) for x in range(256)]
+    def wide(v, step, reach=24):                               # its average over a wide stretch of a row or column, around the corner as well
+        return [sum(v[(i // step + k) % 256 * step + i % step if step > 1 else i - i % 256 + (i + k) % 256] for k in range(-reach, reach, 4)) / (reach // 2) for i in range(65536)]
+    around = wide(wide(level, 1), 256); level = [a - b * 0.75 for a, b in zip(level, around)]                      # no big plain patches: they would show how often it repeats
+    order = sorted(level); low, high = order[len(order) * 45 // 100], order[len(order) * 995 // 1000]
+    made = [steps(256, 256, lambda x, y: (level[y * 256 + x] - low) / (high - low), [(0.20, 0.52, 0.93), (0.33, 0.66, 0.98), (0.56, 0.83, 1.0), (0.93, 0.99, 1.0)], 2)]
+    made.append(steps(128, 128, lambda x, y: min(1, smooth(inside, x * 2 + 1, y * 2 + 1) * 2.2 + 0.2), [lerp((0, 0.11, 0.10), (0.47, 0.63, 0.96), i / 15) for i in range(16)], 4))
+    made.append(steps(128, 32, lambda x, y: smooth(shine, x + 0.5, y + 0.5), [lerp((0.08, 0.40, 1.0), (0.85, 0.95, 1.0), i / 15) for i in range(16)], 4))
+    palette, (image,) = quantise([shrink(flag[2], flag[0], flag[1], 64, 64)], 15)
+    made.append(([0] + [rgb15([v / 255 for v in c]) for c in palette], bytes(image[i] | image[i + 1] << 4 for i in range(0, len(image), 2))))
+    for colours, dots in made: palettes += struct.pack("<16H", *(list(colours) + [0] * 16)[:16]); texels += dots
+    with open(os.path.join(OUT, "oceanring.bin"), "wb") as f: f.write(palettes + texels)
+    print("oceanring: %d bytes of pictures" % len(texels))
+
+
+WHAT = sys.argv[3:] or list(CHARACTERS) + ["pipe", "core", "oceanring"] + list(FITTED) + list(B.BOSSES)
 os.makedirs(OUT, exist_ok=True)
 if __name__ == "__main__":
     for w in WHAT:
-        t = time.time(); {"pipe": pipe, "core": core, **{n: lambda n=n: fitted(n) for n in FITTED}, **{n: lambda n=n: animated(n) for n in B.BOSSES}}.get(w, lambda: character(w))(); print("%s took %d s" % (w, time.time() - t))
+        t = time.time(); {"pipe": pipe, "core": core, "oceanring": oceanring, **{n: lambda n=n: fitted(n) for n in FITTED}, **{n: lambda n=n: animated(n) for n in B.BOSSES}}.get(w, lambda: character(w))(); print("%s took %d s" % (w, time.time() - t))

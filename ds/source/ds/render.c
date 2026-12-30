@@ -34,6 +34,8 @@ static const struct { const char* name; s16 cut; u8 water; } stages[] = {
     {"beachbowl", 2000, 20}, {"freezeflame", 3500, 31}, {"buoybase", 3500, 31}, {"deepdark", 2000, 31},
     {"gustygarden", 3500, 31}, {"astrodome", 3500, 31}, NEW_LEVELS {NULL, 0, 0}};
 
+const char* gx_stage_name(int stage) { return stages[stage].name; }
+
 static u8* g_file;
 static const Level* g_level;
 static s32 g_cut, g_cut_least, g_reach = 256;   // g_reach: how far objects are drawn, of 256
@@ -47,6 +49,7 @@ static s32 g_tan_x, g_tan_y;             // half field of view, 10-bit fraction
 static s32 g_scroll[4][2];               // in 1/16 texel
 static vec g_eye, g_right, g_up, g_front;
 static int g_shift;
+extern u32 g_stat_polys;
 static u16 g_bucket[BUCKETS];
 static struct { const u32* list; u16 words, next; u8 kind, far; } g_drawn[MAX_DRAWN];
 static int g_drawn_n;
@@ -84,11 +87,14 @@ static const s16 (*pose_near(const s16 (*pose)[3], int n))[3] {
 #define TEX_AT 0x60000u           // bank D inside texture memory
 #define PALETTE_AT 0xFE00u        // the game palette, last 512 bytes of bank E
 #define STAGED 24
-#define RAMPS 16
+#define RAMPS 24                 // up to PALETTE_AT
 #define RAMPS_AT 0xF800u           // 32-colour palettes for flames, new every frame
 static u16 g_ramp[RAMPS][32] ALIGN(32);
-static int g_ramp_n;
-static u32 g_tex_of[TEX_SLOTS];
+static int g_ramp_n, g_flame_n;
+static u8 g_ramp_look[RAMPS][8];         // of the flames: light, dark, whether it is light, 1. The same colours are used again
+u32 g_stat_full;                         // for STATS: how often no room was left for a picture
+static u32 g_tex_of[TEX_SLOTS];          // what begins in each slot, 0 = nothing
+static u8 g_tex_size[TEX_SLOTS];         // and how many slots it takes
 static u32 g_tex_used[TEX_SLOTS];
 static u8 g_staged[STAGED][1024] ALIGN(32);
 static u8 g_staged_slot[STAGED];
@@ -119,30 +125,47 @@ static void texture_fill(u8* to, u32 key) {
     }
 }
 
+// Pictures of `size` KB (1, 2, 4 or 8) lie at a multiple of that. Returns the first slot, -1: next frame, then, or -2: all are in use.
 #define SLOT_FORMAT(slot, holes) ((TEX_AT + (slot) * 1024) >> 3 | 3 << 16 | 2 << 20 | 2 << 23 | 4 << 26 | (u32)(holes) << 29)
-static int texture_slot(u32 address) {
-    int oldest = 0;
+static int texture_find(u32 address, int size) {
+    int oldest = -1; u32 age = 0;
     static u8 where[256];                      // the slot each address was last found in
     u8* hint = &where[address * 0x9E3779B1u >> 24];
     if (g_tex_of[*hint] == address) { g_tex_used[*hint] = g_frame; return *hint; }
-    for (int i = 0; i < TEX_SLOTS; i++) {
-        if (g_tex_of[i] == address) { *hint = i; g_tex_used[i] = g_frame; return i; }
-        if (g_tex_used[i] < g_tex_used[oldest]) oldest = i;
+    for (int i = 0; i < TEX_SLOTS; i++) if (g_tex_of[i] == address) { *hint = i; g_tex_used[i] = g_frame; return i; }
+    // the place that nothing used for longest: g_tex_used counts at the first slot of a picture. All that lie idle for a second are
+    // as good: of those the small pictures take the first and the large ones the last, or no room of 8 KB would be left in one piece
+    for (int n = 0; n < TEX_SLOTS; n += size) {
+        int i = size < 4 ? n : TEX_SLOTS - size - n;
+        u32 last = 0;
+        for (int k = i & ~7; k < i + size; k++)
+            if (g_tex_of[k] && k + g_tex_size[k] > i && g_tex_used[k] > last) last = g_tex_used[k];
+        if (last + 60 < g_frame) last = 0;
+        if (oldest < 0 || last < age) { oldest = i; age = last; }
     }
-    if (g_staged_n == STAGED || g_tex_used[oldest] + 2 > g_frame) return -1;   // next frame, then
-    texture_fill(g_staged[g_staged_n], address);
-    g_staged_slot[g_staged_n++] = oldest;
-    g_tex_of[oldest] = address; g_tex_used[oldest] = g_frame; *hint = oldest;
+    if (age && age + 2 > g_frame) { g_stat_full++; return -2; }
+    if (g_staged_n + size > STAGED) return -1;
+    if (size == 1) texture_fill(g_staged[g_staged_n], address);
+    else rom_read(g_staged[g_staged_n], (const void*)address, size * 1024);
+    for (int k = oldest & ~7; k < oldest + size; k++) if (g_tex_of[k] && k + g_tex_size[k] > oldest) g_tex_of[k] = 0;
+    for (int k = 0; k < size; k++) g_staged_slot[g_staged_n++] = oldest + k;
+    g_tex_of[oldest] = address; g_tex_size[oldest] = size; g_tex_used[oldest] = g_frame; *hint = oldest;
     return oldest;
 }
+static int texture_slot(u32 address) { return texture_find(address, 1); }
 
 #define CORE_AT 0x3D000u           // the energy ball's pictures, at the end of bank B: noise of 128x128 with 16 steps, halo
 #define CORE_TEXELS 8192
 static u8 g_core_halo[1024] ALIGN(32);     // a quarter of it, 32x32: 5 bits of opacity, 3 of colour
 static bool g_core_drawn;
 
+#ifdef TEST_MENU
+#define VERSIONS_AT 0xE000u        // colours of the comparison page: as in tools/objects.py
+static u16 g_version_colours[1024] ALIGN(32);
+static bool g_version_moved;
+#endif
+
 void gx_vblank(void) {
-    REG_MASTER_BRIGHT = 0;
     if (g_staged_n) {
         DC_FlushRange(g_staged, g_staged_n * 1024);
         vramSetBankD(VRAM_D_LCD);
@@ -157,10 +180,20 @@ void gx_vblank(void) {
         vramSetBankB(VRAM_B_TEXTURE_SLOT1);
         g_core_drawn = false;
     }
+#ifdef TEST_MENU
+    if (g_version_moved) {
+        DC_FlushRange(g_version_colours, sizeof g_version_colours);
+        vramSetBankE(VRAM_E_LCD);
+        dmaCopyWords(3, g_version_colours, (u8*)VRAM_E + VERSIONS_AT, sizeof g_version_colours);
+        vramSetBankE(VRAM_E_TEX_PALETTE);
+        g_version_moved = false;
+    }
+#endif
     if (g_ramp_n) {
         DC_FlushRange(g_ramp, sizeof g_ramp);
         vramSetBankE(VRAM_E_LCD);
         dmaCopyWords(3, g_ramp, (u8*)VRAM_E + RAMPS_AT, g_ramp_n * 64);
+        memset(g_ramp_look, 0, sizeof g_ramp_look);
         vramSetBankE(VRAM_E_TEX_PALETTE);
         g_ramp_n = 0;
     }
@@ -193,6 +226,9 @@ void* gx_alloc(uint32_t bytes) {
         Mesh* dead = *oldest; *oldest = dead->next; free(dead);
     }
 }
+
+// Before a level is loaded: left where they are, those of the last one would split the memory its large blocks need
+void gx_meshes_drop(void) { while (g_meshes) { Mesh* dead = g_meshes; g_meshes = dead->next; free(dead); } }
 
 // Turns triangles into strips, as make_strips in tools/convert.py does. Returns their number, 0 if they do not fit.
 #define STRIP_TRIANGLES 512
@@ -343,16 +379,18 @@ void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], c
 
 // --- detailed models made by tools/hires.py ----------------------------------------------------------------------------
 // Their points are fixed, or weighted sums of the points of the game's own model, which carry the animation.
-#define MODEL_TEXELS 0x20000u              // bank B: level textures have bank A
-#define MODEL_TEXELS_AT (0x40000u - MODEL_TEXELS)
+// Banks A and B are one room for textures: the level's from the start, before the energy ball's those of the models that are
+// always there, and below them those of the level's own model. tools/room.py checks at build time that all of it fits.
 #define MODEL_PALETTES_AT 0xF000u          // four palettes of 256 colours, below the flames'
 typedef struct { u32 texture[3]; u16 strips, pad; } ModelGroup;
 typedef struct { char magic[4]; u16 point_n, source_n, group_n, look_n; u32 points, groups, corners, texels, palettes, end; } Model;
 static const Model* g_models[GX_MODELS];
 static u16 g_model_texels[GX_MODELS], g_model_palettes[GX_MODELS];      // where each one's textures went: / 8, / 16
 
-static u32 g_local_texels, g_local_palettes;                            // where the textures of the level's own model go
+static u32 g_local_texels, g_local_palettes;                            // where the textures of the level's own model end, and its palette goes
+static u32 g_level_texels;
 
+static void* g_player_room[GX_PIPE];      // stays where it is, whoever plays: large enough for Mario and for Luigi
 static void model_load(int which, const char* name, u32* texels_at, u32* palettes_at) {
     char path[64];
     siprintf(path, "nitro:/models/%s.bin", name);
@@ -360,39 +398,122 @@ static void model_load(int which, const char* name, u32* texels_at, u32* palette
     Model h;
     if (!f || fread(&h, 1, sizeof h, f) != sizeof h || memcmp(h.magic, "SMHD", 4) || h.point_n > POINTS_MOST) ds_die("bad model file %s", path);
     u32 texels = h.palettes - h.texels, palettes = h.end - h.palettes;
-    if (*texels_at + texels > CORE_AT || *palettes_at + palettes > RAMPS_AT) ds_die("model textures too large");
-    Model* m = malloc(h.texels);
-    void* pictures = malloc(texels + palettes + 4);
+    if (texels + g_level_texels > *texels_at || *palettes_at + palettes > RAMPS_AT) ds_die("model textures too large: %s", name);
+    *texels_at -= texels;
+    Model* m = which < GX_PIPE ? g_player_room[which] : gx_alloc(h.texels);
+    void* pictures = gx_alloc(texels + palettes + 4);
     fseek(f, 0, SEEK_SET);
     if (!m || !pictures || fread(m, 1, h.texels, f) != h.texels || fread(pictures, 1, texels + palettes, f) != texels + palettes) ds_die("short read in %s", path);
     fclose(f);
     if (texels) {
         DC_FlushRange(pictures, texels + palettes);
-        vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
+        vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
         dmaCopyWords(3, pictures, (u8*)VRAM_A + *texels_at, texels);
         dmaCopyWords(3, (u8*)pictures + texels, (u8*)VRAM_E + *palettes_at, palettes);
-        vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
+        vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
     }
     free(pictures);
     g_models[which] = m;
     g_model_texels[which] = *texels_at >> 3; g_model_palettes[which] = *palettes_at >> 4;
-    *texels_at += texels; *palettes_at += palettes;
+    *palettes_at += palettes;
 }
 
 static void core_load(void);
+static bool g_luigi_now;
+static const char* const g_model_names[2][GX_LOCAL] = {{"mario", "mariobee", "ghostmario", "pipe"}, {"luigi", "luigibee", "ghostluigi"}};
 void gx_models_load(void) {
-    static const char* const names[GX_LOCAL] = {"mario", "mariobee", "ghostmario", "pipe"};
-    g_local_texels = MODEL_TEXELS_AT; g_local_palettes = MODEL_PALETTES_AT;
-    for (int i = 0; i < GX_LOCAL; i++) model_load(i, names[i], &g_local_texels, &g_local_palettes);
+    g_local_texels = CORE_AT; g_local_palettes = MODEL_PALETTES_AT;
+    for (int i = 0; i < GX_PIPE; i++) {
+        u32 most = 0;
+        for (int k = 0; k < 2; k++) {
+            char path[64]; Model h;
+            siprintf(path, "nitro:/models/%s.bin", g_model_names[k][i]);
+            FILE* f = fopen(path, "rb");
+            if (!f || fread(&h, 1, sizeof h, f) != sizeof h) ds_die("bad model file %s", path);
+            fclose(f);
+            if (h.texels > most) most = h.texels;
+        }
+        if (!g_player_room[i]) g_player_room[i] = gx_alloc(most);       // the title takes all pictures out of the memory of the 3D hardware
+    }
+    free((void*)g_models[GX_PIPE]); g_models[GX_PIPE] = NULL; g_luigi_now = false;
+    for (int i = 0; i < GX_LOCAL; i++) model_load(i, g_model_names[0][i], &g_local_texels, &g_local_palettes);
     core_load();
 }
+void gx_player(bool luigi) {
+    if (luigi == g_luigi_now) return;
+    g_luigi_now = luigi;
+    ds_wait_vblank();
+    REG_MASTER_BRIGHT = 0x8010;            // black until the next picture
+    u32 texels = CORE_AT, palettes = MODEL_PALETTES_AT;
+    for (int i = 0; i < GX_PIPE; i++) {    // their pictures are equally large, so what lies below stays where it is: tools/room.py checks it
+        model_load(i, g_model_names[luigi][i], &texels, &palettes);
+    }
+}
 
+#define RING_TEXELS 0x7000u                // as in tools/room.py; made by oceanring() in tools/hires.py
+static u32 g_ring_at;                      // 0: this level has none
 void gx_local_model(const char* name) {
     free((void*)g_models[GX_LOCAL]);
     g_models[GX_LOCAL] = NULL;
     u32 texels = g_local_texels, palettes = g_local_palettes;
+    if (g_ring_at) texels = g_ring_at;
     if (name) model_load(GX_LOCAL, name, &texels, &palettes);
 }
+
+// --- rings of water -----------------------------------------------------------------------------------------------------
+static u16 g_ring_colours[4][16];
+static u32 g_ring_palette;
+static int g_ring_look;
+void gx_ring_load(bool there) {
+    g_ring_at = there ? g_local_texels - RING_TEXELS : 0;
+    if (!there) return;
+    u8* data = gx_alloc(sizeof g_ring_colours + RING_TEXELS);
+    FILE* f = fopen("nitro:/models/oceanring.bin", "rb");
+    if (!data || !f || fread(data, 1, sizeof g_ring_colours + RING_TEXELS, f) != sizeof g_ring_colours + RING_TEXELS) ds_die("pictures of the water");
+    fclose(f);
+    memcpy(g_ring_colours, data, sizeof g_ring_colours);
+    DC_FlushRange(data, sizeof g_ring_colours + RING_TEXELS);
+    vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD);
+    dmaCopyWords(3, data + sizeof g_ring_colours, (u8*)VRAM_A + g_ring_at, RING_TEXELS);
+    vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1);
+    free(data);
+}
+void gx_ring_begin(const int32_t c[3]) {
+    int s = g_shift;
+    g_ring_palette = 0;
+    if (g_ramp_n + 2 <= RAMPS) {
+        memcpy(g_ramp[g_ramp_n], g_ring_colours, sizeof g_ring_colours);
+        g_ring_palette = RAMPS_AT + g_ramp_n * 64;
+        g_ramp_n += 2;
+    }
+    glPushMatrix();
+    m4x3 t = {{0x20000 >> s, 0, 0, 0, 0x20000 >> s, 0, 0, 0, 0x20000 >> s, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    g_ring_look = -1;
+}
+void gx_ring_look(int look) {
+    if (look == g_ring_look) return;
+    g_ring_look = look;
+    static const struct { u16 at; u8 wide, high, format; u32 poly; } looks[] = {      // at: in steps of 64
+        {0, 5, 5, GL_RGB4, 23 << 16 | POLY_CULL_NONE | 2 << 24}, {0x100, 4, 4, GL_RGB16, 31 << 16 | POLY_CULL_BACK}, {0x180, 4, 2, GL_RGB16, 31 << 16 | POLY_CULL_FRONT},
+        {0x1A0, 3, 3, GL_RGB16, 31 << 16 | POLY_CULL_NONE}, {0, 0, 0, 0, 31 << 16 | POLY_CULL_NONE}};
+    glPolyFmt(looks[look].poly | POLY_FOG);
+    GFX_TEX_FORMAT = looks[look].format && g_ring_palette ? (g_ring_at + looks[look].at * 64) >> 3 | 3 << 16 | looks[look].wide << 20 | looks[look].high << 23 | (u32)looks[look].format << 26 : 0;
+    GFX_PAL_FORMAT = (g_ring_palette + look % 4 * 32) >> (looks[look].format == GL_RGB4 ? 3 : 4);
+}
+void gx_ring_strip(const GxRingPoint* a, const GxRingPoint* b, int count, int t_a, int t_b) {
+    bool turned = g_ring_look == GX_RING_OUTSIDE;             // its picture lies the other way round: 128 dots along, 32 around
+    GFX_BEGIN = GL_QUAD_STRIP;
+    for (int i = 0; i < count; i++)
+        for (int k = 0; k < 2; k++) {
+            const GxRingPoint* p = k ? b + i : a + i;
+            int t = k ? t_b : t_a;
+            GFX_COLOR = p->colour;
+            GFX_TEX_COORD = turned ? (u16)t | (u32)(u16)p->s << 16 : (u16)(g_ring_look == GX_RING_INSIDE ? p->s * 6 : p->s) | (u32)(u16)t << 16;
+            glVertex3v16(p->at[0], p->at[1], p->at[2]);
+        }
+}
+void gx_ring_end(void) { glPolyFmt(SOLID); glPopMatrix(1); }
 
 // --- the energy ball of the Observatory -----------------------------------------------------------------------------------
 // The original adds its light to the picture: a ball of noise that flows downwards, a glow before it, and rings of light that
@@ -545,12 +666,16 @@ static const void* model_place(const void* points, int point_n, int source_n, co
     return points;
 }
 
+static int g_faded;
+void gx_see_through(int fade) { g_faded = fade; }
 void gx_model(int which, int look, uint32_t texture, const int16_t (*pose)[3], const int32_t m[9], const int32_t o[3]) {
     const Model* h = g_models[which];
     const u8* base = (const u8*)h;
     const void* points = model_place(base + h->points, h->point_n, h->source_n, pose, m, o);
     const ModelGroup* g = (const ModelGroup*)(base + h->groups);
     const u32* c = (const u32*)(base + h->corners);
+    bool faded = which == GX_LOCAL && g_faded > 0;
+    if (faded) glPolyFmt(POLY_ALPHA(31 - g_faded * 2 / 3) | POLY_CULL_BACK | POLY_ID(5) | POLY_FOG);
     int slot = texture ? texture_slot(texture) : -1;
     if (look >= h->look_n) look = 0;
     GFX_PAL_FORMAT = slot >= 0 ? PALETTE_AT >> 4 : g_model_palettes[which] + (look == 2 ? 512 >> 4 : 0);
@@ -562,34 +687,61 @@ void gx_model(int which, int look, uint32_t texture, const int16_t (*pose)[3], c
         GFX_TEX_FORMAT = slot >= 0 ? SLOT_FORMAT(slot, 0) : g->texture[look] ? g->texture[look] + g_model_texels[which] : 0;
         c = fifo_strips(c, points, g->strips);
     }
+    if (faded) glPolyFmt(SOLID);
     glPopMatrix(1);
 }
 
 // --- rounder objects made by tools/objects.py, read from the cartridge when first seen and kept like the meshes ----------
 typedef struct { u32 bytes; u16 point_n, source_n, group_n, triangles; } Object;   // then points or links, groups, strips
-typedef struct { u16 texture, holes, strips, pad; } ObjectGroup;
-typedef struct { const void *figure; const Object* object; } ObjectEntry;
-extern const u32 object_table_n;
+typedef struct { union { struct { u16 texture, holes; }; u32 format; }; u16 strips, palette; } ObjectGroup;
+// texels: the figure's own pictures, their size in KB in the low bits; then its groups have a format (with the place in them) and
+// a palette. Without them it wears the pictures of the game's figure. middle: a simpler version, or NULL; + 1 if that is lighter than the game's own even far away
+typedef struct { const void *figure; const Object *object, *middle; u32 texels; } ObjectEntry;
+extern const u32 object_table_n, object_palettes_size;
 extern const ObjectEntry object_table[];
-static u8 g_object_of[512];              // by figure address: 1 + place in the table
-#define OBJECT_HASH(p) ((u32)(p) * 2654435769u >> 23)
+extern const u8 object_palettes[];
+#define OBJECT_PALETTES_AT 0x4000u       // as in tools/room.py: the level's palettes lie before them, those of the models behind
+static u16 g_object_of[1024];            // by figure address: 1 + place in the table
+#define OBJECT_HASH(p) ((u32)(p) * 2654435769u >> 22)
 
 static void objects_index(void) {
-    if (object_table_n > 254) ds_die("too many detailed objects");
+    static u8 pass[2048] ALIGN(32);
+    if (OBJECT_PALETTES_AT + object_palettes_size > MODEL_PALETTES_AT) ds_die("too many palettes of objects");
+    vramSetBankE(VRAM_E_LCD);
+    for (u32 at = 0; at < object_palettes_size; at += sizeof pass) {
+        rom_read(pass, object_palettes + at, sizeof pass);
+        DC_FlushRange(pass, sizeof pass);
+        dmaCopyWords(3, pass, (u8*)VRAM_E + OBJECT_PALETTES_AT + at, sizeof pass);
+    }
+    vramSetBankE(VRAM_E_TEX_PALETTE);
+    if (object_table_n > 700) ds_die("too many detailed objects");
+    memset(g_object_of, 0, sizeof g_object_of);
     for (u32 i = 0; i < object_table_n; i++) {
         u32 k = OBJECT_HASH(object_table[i].figure);
-        while (g_object_of[k]) k = (k + 1) & 511;
+        while (g_object_of[k]) k = (k + 1) & 1023;
         g_object_of[k] = i + 1;
     }
 }
 
+#ifdef TEST_MENU
+static const GxVersion* g_version;
+void gx_version(const GxVersion* v) { g_version = v; }
+void gx_version_colours(const void* colours) { rom_read(g_version_colours, colours, sizeof g_version_colours); g_version_moved = true; }
+#endif
+
 static const ObjectEntry* object_find(const void* figure) {
-    for (u32 k = OBJECT_HASH(figure); g_object_of[k]; k = (k + 1) & 511)
+#ifdef TEST_MENU
+    if (g_version) return g_version->object ? (const ObjectEntry*)g_version : NULL;
+#endif
+    for (u32 k = OBJECT_HASH(figure); g_object_of[k]; k = (k + 1) & 1023)
         if (object_table[g_object_of[k] - 1].figure == figure) return &object_table[g_object_of[k] - 1];
     return NULL;
 }
 
-bool gx_has_object(const void* figure) { return object_find(figure) != NULL; }
+int gx_has_object(const void* figure) {
+    const ObjectEntry* e = object_find(figure);
+    return !e ? 0 : (u32)e->middle & 1 ? 3 : e->middle ? 2 : 1;
+}
 
 static const Object* object_get(const Object* from) {
     for (Mesh** m = &g_meshes; *m; m = &(*m)->next)
@@ -610,14 +762,27 @@ static const Object* object_get(const Object* from) {
     return (const Object*)m->corners;
 }
 
-bool gx_object(const void* figure, const void* textures, uint32_t texture_count, const int16_t (*pose)[3], bool own_pose, const int32_t m[9], const int32_t o[3]) {
-    const ObjectEntry* e = object_find(figure);
-    const Object* h = e ? object_get(e->object) : NULL;
+static bool object_draw(const ObjectEntry* e, bool middle, const void* textures, uint32_t texture_count, const int16_t (*pose)[3], bool own_pose, const int32_t m[9], const int32_t o[3]) {
+    const Object* h = e ? object_get(middle ? (const Object*)((u32)e->middle & ~3u) : e->object) : NULL;
     if (!h || (!h->source_n && !own_pose)) return false;
     const u8* at = (const u8*)(h + 1);
     const ObjectGroup* g = (const ObjectGroup*)(at + h->point_n * (h->source_n ? 24 : 8));
     const u32* c = (const u32*)(g + h->group_n);
+    int own = e->texels ? texture_find(e->texels & ~15u, e->texels & 15) : -1;
+    if (e->texels && own < 0) return own == -1;     // its pictures come with the next frame; without room the game's figure does
     const void* points = model_place(at, h->point_n, h->source_n, pose, m, o);
+    if (e->texels) {
+        for (int i = 0; i < h->group_n; i++, g++) {
+            bool clear = g->format >> 30 & 1;           // crystal: what lies behind shows through
+            if (clear) glPolyFmt(POLY_ALPHA(17) | POLY_CULL_BACK | POLY_ID(4) | POLY_FOG);
+            GFX_TEX_FORMAT = (g->format & ~(1u << 30)) + ((TEX_AT + own * 1024) >> 3);
+            GFX_PAL_FORMAT = g->palette;
+            c = fifo_strips(c, points, g->strips);
+            if (clear) glPolyFmt(SOLID);
+        }
+        glPopMatrix(1);
+        return true;
+    }
     GFX_PAL_FORMAT = PALETTE_AT >> 4;
     for (int i = 0; i < h->group_n; i++, g++) {
         u32 texture;
@@ -630,6 +795,21 @@ bool gx_object(const void* figure, const void* textures, uint32_t texture_count,
     }
     glPopMatrix(1);
     return true;
+}
+
+// Large objects that the game has in pieces: every piece stands for the whole, and the first one draws it for all in that place
+bool gx_object(const void* figure, bool middle, const void* textures, uint32_t texture_count, const int16_t (*pose)[3], bool own_pose, const int32_t m[9], const int32_t o[3]) {
+    static struct { const Object* object; u32 frame; s32 at[3], turn[9]; bool done; } last[8];
+    static u32 next;
+    const ObjectEntry* e = object_find(figure);
+    if (!e) return false;
+    if (!own_pose) return object_draw(e, middle, textures, texture_count, pose, own_pose, m, o);
+    for (int i = 0; i < 8; i++)
+        if (last[i].object == e->object && last[i].frame == g_frame && !memcmp(last[i].at, o, sizeof last[i].at) && !memcmp(last[i].turn, m, sizeof last[i].turn)) return last[i].done;
+    int i = next++ & 7;
+    last[i].object = e->object; last[i].frame = g_frame;
+    memcpy(last[i].at, o, sizeof last[i].at); memcpy(last[i].turn, m, sizeof last[i].turn);
+    return last[i].done = object_draw(e, middle, textures, texture_count, pose, own_pose, m, o);
 }
 
 void gx_shadow(const int32_t p[4][3]) {
@@ -678,27 +858,40 @@ void gx_line(const int32_t a[3], const int32_t b[3], uint16_t colour) {
 }
 
 void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
-    if (g_ramp_n == RAMPS || f->alpha < 8 || f->width > 64) return;
+    if (f->alpha < 8 || f->width > 64) return;
+    u8 look[8] = {f->light[0], f->light[1], f->light[2], f->dark[0], f->dark[1], f->dark[2], f->additive, 1};
+    int known = 0;
+    while (known < g_ramp_n && memcmp(g_ramp_look[known], look, 8)) known++;
+    if (known == RAMPS) {                      // none left: the most similar one
+        int best = 1 << 30;
+        for (int i = 0; i < RAMPS; i++) {
+            if (!g_ramp_look[i][7] || g_ramp_look[i][6] != look[6]) continue;
+            int off = 0;
+            for (int k = 0; k < 6; k++) off += abs(g_ramp_look[i][k] - look[k]);
+            if (off < best) { best = off; known = i; }
+        }
+        if (known == RAMPS) return;
+    }
     g_glow_size[0] = f->width; g_glow_size[1] = f->height;
     int slot = texture_slot((u32)f->rgba | (f->additive ? TEX_LIGHT : TEX_GLOW));
     if (slot < 0) return;
-    u16* ramp = g_ramp[g_ramp_n];
-    for (int i = 0; i < 32; i++) {
+    u16* ramp = g_ramp[known];
+    if (known == g_ramp_n) { memcpy(g_ramp_look[g_ramp_n++], look, 8); for (int i = 0; i < 32; i++) {
         int v[3];
         for (int k = 0; k < 3; k++) v[k] = (f->dark[k] * (31 - i) + f->light[k] * i) / (31 * 8);
         int top = v[0] > v[1] ? v[0] : v[1];
         if (v[2] > top) top = v[2];
         if (f->additive && top) for (int k = 0; k < 3; k++) v[k] = v[k] * 31 / top;
         ramp[i] = RGB15(v[0], v[1], v[2]);
-    }
+    } }
     glPushMatrix();
     int s = g_shift;
     m4x3 t = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
     glMultMatrix4x3(&t);
-    glPolyFmt(POLY_ALPHA(f->alpha >> 3) | POLY_CULL_NONE | POLY_ID(8 + g_ramp_n) | POLY_FOG);
+    glPolyFmt(POLY_ALPHA(f->alpha >> 3) | POLY_CULL_NONE | POLY_ID(8 + g_flame_n++ % 48) | POLY_FOG);
     GFX_COLOR = 0x7FFF;
     GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | 2 << 20 | 2 << 23 | GL_RGB32_A3 << 26;
-    GFX_PAL_FORMAT = (RAMPS_AT + g_ramp_n++ * 64) >> 4;
+    GFX_PAL_FORMAT = (RAMPS_AT + known * 64) >> 4;
     vec r = {g_right.x * half_x >> 8 >> s, g_right.y * half_x >> 8 >> s, g_right.z * half_x >> 8 >> s};
     vec u = {g_up.x * half_y >> 8 >> s, g_up.y * half_y >> 8 >> s, g_up.z * half_y >> 8 >> s};
     GFX_BEGIN = GL_QUADS;
@@ -712,10 +905,38 @@ void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
     glPopMatrix(1);
 }
 
+void gx_card(const uint8_t* picture, const uint16_t* colours, const int32_t c[3], int half, int cosine, int sine) {
+    u8 look[8] = {0, 0, 0, 0, 2, 0, 0, 1};             // the colours themselves are the mark
+    u32 mark = (u32)colours; memcpy(look, &mark, 4);
+    int known = 0, slot = texture_find((u32)picture, 4);
+    while (known < g_ramp_n && memcmp(g_ramp_look[known], look, 8)) known++;
+    if (slot < 0 || known == RAMPS) return;
+    if (known == g_ramp_n) { memcpy(g_ramp_look[g_ramp_n++], look, 8); rom_read(g_ramp[known], colours, 64); }
+    glPushMatrix();
+    int s = g_shift, larger = 0;
+    while (half * 24 >> s > 32000) { half >>= 1; larger++; }      // its corners would not fit into 16 bits
+    m4x3 t = {{4096 << larger, 0, 0, 0, 4096 << larger, 0, 0, 0, 4096 << larger, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(8 + g_flame_n++ % 48) | POLY_FOG);
+    GFX_COLOR = 0x7FFF;
+    GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | 3 << 20 | 3 << 23 | GL_RGB32_A3 << 26;
+    GFX_PAL_FORMAT = (RAMPS_AT + known * 64) >> 4;
+    GFX_BEGIN = GL_QUADS;
+    static const s8 corner[4][2] = {{-1, 1}, {-1, -1}, {1, -1}, {1, 1}};
+    for (int k = 0; k < 4; k++) {
+        int a = corner[k][0], b = corner[k][1], x = (a * cosine - b * sine) / 16 * half / 1024, y = (a * sine + b * cosine) / 16 * half / 1024;
+        GFX_TEX_COORD = (a > 0 ? 1024 : 0) | (b < 0 ? 1024 : 0) << 16;
+        glVertex3v16((g_right.x * x + g_up.x * y) >> 8 >> s, (g_right.y * x + g_up.y * y) >> 8 >> s, (g_right.z * x + g_up.z * y) >> 8 >> s);
+    }
+    glPolyFmt(SOLID);
+    glPopMatrix(1);
+}
+
 // --- level --------------------------------------------------------------------------------------------------------------
+void gx_stage_drop(void) { free(g_file); g_file = NULL; g_level = NULL; }
 bool gx_stage_load(int index) {
     char path[64];
-    free(g_file); g_file = NULL; g_level = NULL;
+    gx_stage_drop();
     if (!stages[index].name) return false;
     snprintf(path, sizeof path, "nitro:/stages/%s.bin", stages[index].name);
     FILE* f = fopen(path, "rb");
@@ -729,7 +950,8 @@ bool gx_stage_load(int index) {
     fseek(f, h.palettes, SEEK_SET);
     g_level = (const Level*)g_file;
     for (int k = 0; k < 2; k++) if ((h.part[k].segments - h.part[k].leaves) / 2 > sizeof g_leaf_bucket) ds_die("too many leaves");
-    if (h.texel_bytes > MODEL_TEXELS_AT || h.palette_bytes > MODEL_PALETTES_AT) ds_die("level textures too large");
+    g_level_texels = h.texel_bytes;
+    if (h.texel_bytes > g_local_texels || h.palette_bytes > OBJECT_PALETTES_AT) ds_die("level textures too large");
     static u8 pass[4096] ALIGN(32);
     ds_wait_vblank();
     REG_MASTER_BRIGHT = 0x8010;        // black until the new level's first picture: the old one is losing its textures
@@ -738,7 +960,7 @@ bool gx_stage_load(int index) {
         u8* to = part ? (u8*)VRAM_A : (u8*)VRAM_E;
         for (u32 left = part ? h.texel_bytes : h.palette_bytes; left;) {
             u32 n = left < sizeof pass ? left : sizeof pass;
-            if (fread(pass, 1, n, f) != n) ds_die("short read in %s", path);
+            snd_keep(); if (fread(pass, 1, n, f) != n) ds_die("short read in %s", path);
             DC_FlushRange(pass, sizeof pass);
             dmaCopyWords(3, pass, to, (n + 3) & ~3u);
             to += n; left -= n;
@@ -793,7 +1015,7 @@ void gx_stage_queue(bool far, const uint16_t* leaves, int count, int mission, in
     const u32* lists = (const u32*)(g_file + g_level->part[far].lists);
     u32 other = mission ? 1u << (mission - 1) : 0;
     for (int k = 0; k < 4; k++)
-        for (int i = 0; i < 2; i++) g_scroll[k][i] = (s32)(((s64)g_level->scroll[k][i] * time >> 8) % 8192) >> 4;
+        for (int i = 0; i < 2; i++) g_scroll[k][i] = (s32)(((s64)g_level->scroll[k][i] * time >> 8) % 65536) >> 4;
     for (int i = 0; i < count; i++) {
         u32 l = leaves[i];
         for (const Segment *s = segments + first[l], *end = segments + first[l + 1]; s < end; s++) {
@@ -823,10 +1045,10 @@ void gx_stage_hide_glass(const int32_t centre[3], int radius) {
     }
 }
 
+static int g_water_now = -2;
 void gx_water(int density) {
-    static int now = -2;
-    if (density == now) return;
-    now = density;
+    if (density == g_water_now) return;
+    g_water_now = density;
     if (density) glEnable(GL_FOG); else glDisable(GL_FOG);
     if (density < 0) glFogColor(5, 12, 20, 31); else glFogColor(0, 0, 16, 31);
     for (int i = 0; i < 32; i++) glFogDensity(i, density < 0 ? 46 : density);
@@ -838,7 +1060,7 @@ void gx_water(int density) {
 void gx_view(const int32_t eye[3], const int32_t front14[3], const int32_t up14[3], int shift, int lens) {
     g_shift = shift;
     g_tan_x = (1 << 20) / lens; g_tan_y = g_tan_x * 3 / 4;
-    const s32 near = 410, far = 200 << 12;
+    const s32 near = 410 >> g_shift, far = 200 << 12;          // 26 units in every level, however widely it is spread out
     m4x4 p = {{lens * 4, 0, 0, 0, 0, lens * 16 / 3, 0, 0, 0, 0, -divf32(far + near, far - near), -4096, 0, 0, -divf32(2 * mulf32(far, near), far - near), 0}};
     glMatrixMode(GL_PROJECTION);
     glLoadMatrix4x4(&p);
@@ -857,11 +1079,13 @@ void gx_view(const int32_t eye[3], const int32_t front14[3], const int32_t up14[
 
 void gx_stuck(void) { ds_die("3D hardware stuck\nstatus %08lx control %04x\npolygons %d vertices %d", (u32)GFX_STATUS, GFX_CONTROL, GFX_POLYGON_RAM_USAGE, GFX_VERTEX_RAM_USAGE); }
 
-void gx_frame_end(void) {
+// The level's pieces, nearest first, so an overflow only loses the distance. What has been sent leaves its bucket
+static void scenery_send(u32 polygons, u32 vertices) {
+    glPushMatrix();
     glScalef32(inttof32(16), inttof32(16), inttof32(16));
-    for (int k = 0; k < BUCKETS; k++)      // nearest first, so an overflow only loses the distance
-        for (int i = g_bucket[k]; i != 0xFFFF; i = g_drawn[i].next) {
-            if (GFX_POLYGON_RAM_USAGE >= 2047 || GFX_VERTEX_RAM_USAGE >= 6140) goto full;    // the rest would be thrown away
+    for (int k = 0; k < BUCKETS; k++)
+        for (int i; (i = g_bucket[k]) != 0xFFFF; g_bucket[k] = g_drawn[i].next) {
+            if (GFX_POLYGON_RAM_USAGE >= polygons || GFX_VERTEX_RAM_USAGE >= vertices) goto full;    // the rest would be thrown away
             int scroll = g_drawn[i].kind;
             if (scroll) {
                 const s32* d = g_scroll[scroll - 1];
@@ -875,6 +1099,15 @@ void gx_frame_end(void) {
             if (scroll && g_water < 31) glPolyFmt(SOLID);
         }
 full:
+    glPopMatrix(1);
+}
+
+// The ground nearest to the eye goes before all figures: however many there are, Mario never stands on nothing
+void gx_ground_first(void) { scenery_send(g_fine < 256 || g_stat_polys > 1900 ? 420 : 0, 1500); }
+bool gx_crowded(void) { return GFX_POLYGON_RAM_USAGE > 1560 || GFX_VERTEX_RAM_USAGE > 4700; }
+
+void gx_frame_end(void) {
+    scenery_send(2047, 6140);
     STAT(4);
     for (u32 t = ds_ticks(); GFX_STATUS & BIT(27);) if (ds_ticks() - t > 33514 * 500) gx_stuck();
     STAT(5);
@@ -890,14 +1123,17 @@ void gx_tune(uint32_t ticks) {
     extern u32 g_stat_polys, g_stat_verts, g_stat_cut, g_stat_over;
     bool over = g_stat_polys > 2000 || g_stat_verts > 6000;
     if (over) g_stat_over++;
-    if (over || g_stat_polys > 1900 || g_stat_verts > 5650 || ticks > 460000) {
-        if (g_cut > g_cut_least) g_cut -= g_cut >> (over ? 2 : 5);
-        else if (g_fine > 0) g_fine -= over ? 48 : 4;            // the ground and the distance matter more
+    // Enemies and what they throw matter most: the distance gives way first, then how far objects are seen, and only then their detail.
+    // Time alone (more than 60 pictures a second allow) takes no more than what the scenery had gained; all else only from 30 a second on
+    if (over || g_stat_polys > 1900 || g_stat_verts > 5650 || ticks > 1040000) {
+        if (g_cut > g_cut_least * 5 / 8) g_cut -= g_cut >> (over ? 2 : 5);
         else if (g_reach > REACH_LEAST) g_reach -= over ? 16 : 2;
-        else g_cut -= g_cut >> (over ? 3 : 6);
+        else if (g_fine > 0) g_fine -= over ? 24 : 4;
+    } else if (ticks > 460000) {
+        if (g_cut > g_cut_least) g_cut -= g_cut >> 5;
     } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < 400000) {
-        if (g_cut < g_cut_least) g_cut += g_cut >> 6;
-        else if (g_reach >= REACH_LEAST + 32 && g_fine < 256) g_fine += 2;
+        if (g_fine < 256) g_fine += 4;
+        else if (g_cut < g_cut_least) g_cut += g_cut >> 6;
         else {                             // quickly while there is plenty of room, as after a level change
             bool room = g_stat_polys < 1300 && g_stat_verts < 3900 && ticks < 330000;
             if (g_reach < 256) g_reach += room ? 8 : 1;
@@ -922,7 +1158,7 @@ void gx_init(void) {
     glEnable(GL_TEXTURE_2D | GL_ANTIALIAS | GL_BLEND);
     glClearPolyID(63); glClearDepth(0x7FFF); glViewport(0, 0, 255, 191);
     glFogShift(5); glFogOffset(0);
-    gx_water(0);
+    g_water_now = -2; gx_water(0);              // also after the title, which had it otherwise
     memcpy(palette, game_palette, sizeof palette);
     for (int i = 0; i < 256; i++) g_dark[i] = (palette[i] & 31) + (palette[i] >> 5 & 31) + (palette[i] >> 10 & 31) < 9;
     DC_FlushRange(palette, sizeof palette);
@@ -930,4 +1166,5 @@ void gx_init(void) {
     dmaCopyWords(3, palette, (u8*)VRAM_E + PALETTE_AT, sizeof palette);
     vramSetBankE(VRAM_E_TEX_PALETTE);
     vramSetBankD(VRAM_D_TEXTURE_SLOT3);
+    memset(g_tex_of, 0, sizeof g_tex_of); g_staged_n = g_ramp_n = 0; g_core_drawn = false;      // the title had that memory
 }

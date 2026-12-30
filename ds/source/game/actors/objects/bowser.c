@@ -1,58 +1,77 @@
-// Bowser, in domes 2 and 4 and in the Galaxy Reactor. His model and animations come from the disc (tools/bosses.py); how he fights is written anew, to play like the
-// original: on the platform he roars and leaps to his planet, and Mario is flung after him. There he drops onto Mario. When he comes down
-// on one of the eight glass plates he goes through to the lava and runs about with a burnt tail: a spin tips him onto his shell, another
-// one hits him. Three hits. From the first on he makes waves, breathes fire and rolls in his shell; in dome 4 he does so from the start.
+// Bowser, in domes 2 and 4 and in the Galaxy Reactor. His model, animations, sounds and music come from the disc (tools/bosses.py, sounds.py,
+// music.py); how he fights follows the original state by state, with its speeds and times. On the platform he roars and leaps to his planet, and
+// Mario is flung after him. There he makes waves, breathes fire, spins (dome 4) and drops onto Mario. When he comes down on one of the six blue lenses,
+// which lie where the metal straps cross, it breaks and he burns in the lava below; the lens closes again after three seconds. He flees with a burnt
+// tail: a spin at the tail sends him sliding on his back, another one is a hit. Three hits. The glass between the straps bears him. The round lids in
+// it hold a coin or star bits for whoever lures him there. What is fire sets Mario alight, as lava does.
 // The last fight goes over three planets, two hits on each; after them he leaps to the next one, and Mario is drawn along. On the first he
 // rolls in a boulder: a spin at the head that sticks out stops him. On the second the rubbery bulbs that Mario punches at him do. The third
 // has glass and lava again. Whoever loses starts at the foot of the stairs, but keeps the planets behind him.
-enum { BOWSER_AWAY = 64, BOWSER_ROAR, BOWSER_LEAPSTART, BOWSER_LEAP, BOWSER_FALLS, BOWSER_LANDS, BOWSER_WALK, BOWSER_JUMPSTART, BOWSER_JUMP, BOWSER_DROP, BOWSER_DROPLAND,
-       BOWSER_FIRESTART, BOWSER_FIRE, BOWSER_ROLLSTART, BOWSER_ROLL, BOWSER_ROLLEND, BOWSER_BURNSTART, BOWSER_BURN, BOWSER_BURNEND,
-       BOWSER_SHELL, BOWSER_HURT, BOWSER_RECOVER, BOWSER_ENDS, BOWSER_GONE };
+enum { BOWSER_AWAY = 64, BOWSER_ROAR, BOWSER_LEAPSTART, BOWSER_LEAP, BOWSER_FALLS, BOWSER_LANDS,
+       BOWSER_WANDER, BOWSER_SEARCH, BOWSER_FIND, BOWSER_CHASE, BOWSER_GUARD,
+       BOWSER_AWAYSTART, BOWSER_AWAYJUMP, BOWSER_AWAYLAND,
+       BOWSER_WAVESTART, BOWSER_WAVEJUMP, BOWSER_WAVELAND,
+       BOWSER_DROPRUN, BOWSER_DROPSTART, BOWSER_DROPRISE, BOWSER_DROPWAIT, BOWSER_DROP, BOWSER_DROPLAND,
+       BOWSER_FIRESTART, BOWSER_FIRE, BOWSER_LONGFIRE,
+       BOWSER_SPINWAIT, BOWSER_SPINSTART, BOWSER_SPIN, BOWSER_SPINEND, BOWSER_SPINEVEN,
+       BOWSER_ROLLWAIT, BOWSER_ROLLSTART, BOWSER_ROLL, BOWSER_ROLLEND, BOWSER_ROLLLAND,
+       BOWSER_ESCAPESTART, BOWSER_ESCAPEFLY, BOWSER_ESCAPELAND, BOWSER_ESCAPE, BOWSER_ESCAPETURN, BOWSER_ESCAPEEND,
+       BOWSER_TAILSTART, BOWSER_TAILRUN, BOWSER_TAILEND, BOWSER_DOWN, BOWSER_DOWNLAND, BOWSER_RECOVER, BOWSER_POWERUP, BOWSER_ENDS, BOWSER_GONE };
 #define BOWSER_HITS 3
 #define BOWSER_ROUND 2                    // hits on each planet of the last fight
-#define BOWSER_BALL FX(270)               // middle of the boulder above the ground
+#define BOWSER_ROCK_BALL FX(270)          // middle of the boulder above the ground, and of the shell
+#define BOWSER_SHELL_BALL FX(235)
 #define BOWSER_GROUND FX(1250)            // radius of the planet
-#define BOWSER_PLATES 8
-#define BOWSER_WAVES 3
-#define BOWSER_FLAMES 10
-#define BOWSER_HIGH FX(850)               // of his jump
-#define BOWSER_JUMP_TICKS 78
-static const uint8_t bowser_attacks[][4] = {      // what he does in turn, by the hits he took
-    {BOWSER_JUMPSTART, BOWSER_JUMPSTART, BOWSER_FIRESTART, BOWSER_JUMPSTART}, {BOWSER_JUMPSTART, BOWSER_FIRESTART, BOWSER_JUMPSTART, BOWSER_JUMPSTART}, {BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_FIRESTART},
-    {BOWSER_JUMPSTART, BOWSER_FIRESTART, BOWSER_JUMPSTART, BOWSER_ROLLSTART}, {BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_JUMPSTART, BOWSER_FIRESTART}, {BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_FIRESTART, BOWSER_JUMPSTART},
-    {BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_ROLLSTART}, {BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART},          // the last fight, two for each planet
-    {BOWSER_FIRESTART, BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART}, {BOWSER_FIRESTART, BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_ROLLSTART},
-    {BOWSER_JUMPSTART, BOWSER_FIRESTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART}, {BOWSER_JUMPSTART, BOWSER_ROLLSTART, BOWSER_JUMPSTART, BOWSER_FIRESTART}};
+#define BOWSER_PLATES 6                    // blue lenses, at the ends of the three axes of the planet
+#define BOWSER_LIDS 8                      // at the corners of a cube, in the middle of the glass
+#define BOWSER_LENS_TICKS 180
+#define BOWSER_WAVES 5
+#define BOWSER_WAVE_TICKS 360              // for half the way round, to the far side
+#define BOWSER_BOLTS 48                    // ticks that the lightning of a landing lasts
+#define BOWSER_FLAMES 20
+#define V8(x) ((int)((x) * 256))
+typedef struct { int16_t speeds_up, falls, keeps, turns; } BowserMove;          // 1/256 per tick; keeps: of 4096; turns: angle per tick
+#define MOVE(a, g, k, t) {(int16_t)((a) * 256), (int16_t)((g) * 256), (int16_t)((k) * 4096), DEG(t)}
 static EWRAM_BSS struct {
-    v3 middle, way;                       // of the planet; where he runs, slides or rolls to
+    v3 middle, way, run, aim;             // of the planet; where he wanders; his speed over the ground in 1/256; where he dives to
     fx lift, turn;
-    int16_t broken[BOWSER_PLATES];        // ticks until the glass is whole again
-    uint8_t step, jumps, waves_left, planet;                   // planet: of the last fight, counted from 0
-    bool waves;                           // this jump sends out waves instead of breaking glass
+    int high, rise;                       // 1/256 above the ground, and how fast that changes
+    int16_t broken[BOWSER_PLATES];        // ticks until the lens is whole again
+    uint8_t lids;                         // a bit for each that is gone
+    int16_t escape, last_tick, last_anim; // ticks that he has fled; what sounds have been heard up to
+    uint8_t planet, count, steps, floor;  // planet: of the last fight, counted from 0; count: of jumps, shots and the like; floor: how low his middle comes
+    bool begun, hurt_him, finish;         // begun: the first great attack is over; hurt_him: with this attack; finish: his last dash
     struct { v3 from; int16_t age; } wave[BOWSER_WAVES];       // age: ticks, 0 = none
-    struct { v3 up, way; int16_t left; } flame[BOWSER_FLAMES];
+    struct { v3 up, way; int16_t left, age, speed, bends; } flame[BOWSER_FLAMES];
 } g_bowser;
 static uint8_t g_bowser_reached;          // planet of the last fight that Mario came to, kept when he has to start again
 static EWRAM_BSS struct { bool on; int16_t t, around, ticks; v3 from, start, bend0, bend1, end, away, land, up; } g_carry;      // Mario on his way from planet to planet
 
 static bool bowser_second(void){ return g_game.stage_index == STAGE_DARKMATTER; }
 static bool bowser_last(void){ return g_game.stage_index == STAGE_GALAXYREACTOR; }
+static bool bowser_stage(void){ return g_game.stage_index == STAGE_STARREACTOR || bowser_second() || bowser_last(); }
+static bool bowser_first(void){ return !bowser_second() && !bowser_last(); }
+static v3 bowser_middle(int planet);
 static void bowser_reset(void){
     memset(&g_bowser, 0, sizeof g_bowser);
     g_carry.on = false;
     if(g_game.restart_id < 0) g_bowser_reached = 0;
+    if(bowser_stage()) g_bowser.middle = bowser_middle(0);
 }
 static int bowser_planet(void){ return g_bowser.planet; }                                    // where he is
 static int bowser_next(const Actor* a){ return bowser_last() ? fx_min(a->health / BOWSER_ROUND, 2) : 0; }      // where he belongs, by the hits he took
 static bool bowser_boulder(void){ return bowser_last() && bowser_planet() == 0; }
 static bool bowser_bulbs(void){ return bowser_last() && bowser_planet() == 1; }
 static bool bowser_glassy(void){ return !bowser_last() || bowser_planet() == 2; }
-static int bowser_hurry(const Actor* a){ return bowser_last() ? fx_min(bowser_planet() + a->health % BOWSER_ROUND, 2) : a->health + bowser_second(); }
+static int bowser_level(const Actor* a){ return bowser_last() ? bowser_planet() + 1 : fx_min(a->health + 1, BOWSER_HITS); }       // 1 to 3, as the original counts
+static bool bowser_angry(const Actor* a){ return bowser_last() && a->health % BOWSER_ROUND; }
 static v3 bowser_middle(int planet){      // the planets are placed by "places" in galaxies.json
     if(bowser_last()) return planet == 0 ? V3(-FX(73109), FX(124450), FX(41897)) : planet == 1 ? V3(-FX(90609), FX(137150), FX(35397)) : V3(-FX(140609), FX(129950), FX(35397));
     return bowser_second() ? V3(FX(39508), FX(8107), FX(19732)) : V3(-FX(2295), -FX(5913), FX(5589));
 }
-static v3 bowser_plate(int i){            // the plates lie at the corners of a cube
+static v3 bowser_plate(int i){ int32_t k = i & 1 ? N14_ONE : -N14_ONE; return V3(i < 2 ? k : 0, i >> 1 == 1 ? k : 0, i > 3 ? k : 0); }
+static bool bowser_lid_coin(int i){ return __builtin_parity(i); }                             // the green ones; the brown ones hold star bits
+static v3 bowser_lid(int i){
     const int32_t k = R14(0.57735f);
     return V3(i & 1 ? k : -k, i & 2 ? k : -k, i & 4 ? k : -k);
 }
@@ -63,6 +82,7 @@ static bool bowser_mario_here(void){
     return fx_abs(d.x) < FX(2600) && fx_abs(d.y) < FX(2600) && fx_abs(d.z) < FX(2600);
 }
 
+static int bowser_random(int most){ static uint32_t seed; seed = (seed + g_game.tick) * 1103515245u + 12345; return (int)((seed >> 16) % (uint32_t)most); }
 static void bowser_init(Actor* a, const StageObject* o){
     (void)o;
     a->health = bowser_last() ? BOWSER_ROUND * g_bowser_reached : 0;
@@ -74,76 +94,122 @@ static void bowser_init(Actor* a, const StageObject* o){
 
 // He moves on the ball itself: no ground to look for
 static void bowser_place(Actor* a){ a->position = v3_add(g_bowser.middle, v3_scale14(a->up, BOWSER_GROUND + g_bowser.lift)); }
-static void bowser_move(Actor* a, v3 way, fx far){
-    v3 up = v3_direction14(v3_add(v3_scale14(a->up, BOWSER_GROUND), v3_scale14(way, far)), a->up);
-    g_bowser.way = v3_tangent14(way, up, a->front);
+static void bowser_slide(Actor* a, v3 run){                    // 1/256
+    v3 up = v3_direction14(v3_add(v3_scale14(a->up, BOWSER_GROUND * 16), V3(run.x >> 4, run.y >> 4, run.z >> 4)), a->up);
+    g_bowser.run = v3_reject14(g_bowser.run, up);
     a->front = v3_tangent14(a->front, up, a->front);
     a->up = up;
 }
-static bool bowser_anim_over(const Actor* a, int ticks){ return a->timer >= ticks; }
+static bool bowser_go(Actor* a, const BowserMove* m, v3 to){   // true when he is on the ground
+    if(m->turns) actor_turn_toward(a, to, m->turns);
+    g_bowser.run = v3_scale14(v3_add(g_bowser.run, v3_scale14(a->front, m->speeds_up)), m->keeps * 4);
+    bowser_slide(a, g_bowser.run);
+    int floor = g_bowser.floor << 8;
+    g_bowser.rise -= m->falls;
+    g_bowser.high += g_bowser.rise;
+    if(g_bowser.high <= floor){ g_bowser.high = floor; g_bowser.rise = 0; }
+    g_bowser.lift = g_bowser.high >> 8;
+    return g_bowser.high == floor;
+}
+static void bowser_stand(void){ g_bowser.run = V3(0, 0, 0); g_bowser.high = g_bowser.rise = 0; g_bowser.lift = 0; g_bowser.floor = 0; }
+static fx bowser_far(const Actor* a){ return v3_length_exact(v3_sub(g_game.player.figure.position, a->position)); }
+static bool bowser_sees(const Actor* a, fx far, int32_t cosine){ return bowser_far(a) < far && v3_dot14(bowser_to_mario(a), a->front) > cosine; }
+static bool bowser_mario_hurt(void){ int now = g_game.player.action; return now == MA_DAMAGE || now == MA_DAMAGE_FALL || now == MA_FIRE_DANCE || now == MA_FIRE_RUN; }
+
 static void bowser_blow(v3 at){           // touching him, or being too close when he comes down
     mario_damage(at, 1);
+    if(bowser_mario_hurt()) g_bowser.hurt_him = true;
+}
+static void bowser_burn(v3 at){           // his fire, and the lava under a lens
+    mario_receive_enemy_attack_fire(at);
+    if(bowser_mario_hurt()) g_bowser.hurt_him = true;
 }
 static void bowser_wave(v3 from){
+    int at = 0;
     for(int i = 0; i < BOWSER_WAVES; i++){
-        if(g_bowser.wave[i].age) continue;
-        g_bowser.wave[i].from = from;
-        g_bowser.wave[i].age = 1;
-        return;
+        if(!g_bowser.wave[i].age){ at = i; break; }
+        if(g_bowser.wave[i].age > g_bowser.wave[at].age) at = i;
     }
+    g_bowser.wave[at].from = from;
+    g_bowser.wave[at].age = 1;
 }
-static void bowser_flame(const Actor* a, v3 way){
+static void bowser_flame(const Actor* a, int speed, int ticks, int bends){
+    int at = 0;
     for(int i = 0; i < BOWSER_FLAMES; i++){
-        if(g_bowser.flame[i].left > 0) continue;
-        v3 up = v3_direction14(v3_add(v3_scale14(a->up, BOWSER_GROUND), v3_scale14(way, FX(330))), a->up);
-        g_bowser.flame[i].up = up;
-        g_bowser.flame[i].way = v3_tangent14(way, up, a->front);
-        g_bowser.flame[i].left = 150;
-        return;
+        if(g_bowser.flame[i].left <= 0){ at = i; break; }
+        if(g_bowser.flame[i].left < g_bowser.flame[at].left) at = i;
     }
+    v3 up = v3_direction14(v3_add(v3_scale14(a->up, BOWSER_GROUND), v3_scale14(a->front, FX(270))), a->up);
+    g_bowser.flame[at].up = up;
+    g_bowser.flame[at].way = v3_tangent14(a->front, up, a->front);
+    g_bowser.flame[at].left = (int16_t)ticks; g_bowser.flame[at].age = 0;
+    g_bowser.flame[at].speed = (int16_t)speed; g_bowser.flame[at].bends = (int16_t)bends;
+    sound_play(SE_OJ_KOOPA_FIRE_SHOT, a->position);
 }
+static fx bowser_flame_high(int i){ return FX(60) + fx_max(FX(200) - FX(4) * g_bowser.flame[i].age, 0); }      // from his tongue down to the ground
 static void bowser_hazards_tick(void){
-    v3 from_middle = v3_sub(g_game.player.figure.position, g_bowser.middle);
+    v3 mario = g_game.player.figure.position, from_middle = v3_sub(mario, g_bowser.middle);
     for(int i = 0; i < BOWSER_PLATES; i++){
         if(g_bowser.broken[i] <= 0) continue;
-        g_bowser.broken[i]--;
-        if(g_game.player.on_ground && v3_dot14(bowser_mario_up(), bowser_plate(i)) > R14(0.960f)) bowser_blow(v3_add(g_bowser.middle, v3_scale14(bowser_plate(i), BOWSER_GROUND)));
+        v3 at = v3_add(g_bowser.middle, v3_scale14(bowser_plate(i), BOWSER_GROUND));
+        if(!--g_bowser.broken[i]) sound_play(SE_OJ_KOOPA_PLATE_CLOSE, at);
+        if(g_bowser.broken[i] < BOWSER_LENS_TICKS - 30 && hazard_near(v3_sub(at, v3_scale14(bowser_plate(i), FX(220))), FX(250) + C_BODY_RADIUS)) bowser_burn(at);
     }
-    for(int i = 0; i < BOWSER_WAVES; i++){                     // runs around the ball to the far side
+    for(int i = 0; i < BOWSER_WAVES; i++){                     // runs around the ball to the far side; only who stands on the ground is hit
         if(!g_bowser.wave[i].age) continue;
         int age = ++g_bowser.wave[i].age;
-        if(age > 270){ g_bowser.wave[i].age = 0; continue; }
-        fx angle = DEG(0.62f) * age;
+        if(age > BOWSER_WAVE_TICKS){ g_bowser.wave[i].age = 0; continue; }
+        fx angle = DEG(0.5f) * age;
         fx along = v3_dot14(from_middle, g_bowser.wave[i].from);
         fx side = v3_length_exact(v3_reject14(from_middle, g_bowser.wave[i].from));
-        fx out = side - fx_mul(BOWSER_GROUND, fx_sin(angle)), high = along - fx_mul(BOWSER_GROUND, fx_cos(angle));
-        if(age > 14 && fx_abs(out) < FX(42) && fx_abs(high) < FX(42)) bowser_blow(v3_sub(g_game.player.figure.position, v3_scale14(g_game.player.front, FX(50))));
+        fx out = side - fx_mul(BOWSER_GROUND, fx_sin(angle)), high = along - fx_mul(BOWSER_GROUND, fx_cos(angle)), off = fx_max(fx_abs(out), fx_abs(high));
+        if(age < BOWSER_WAVE_TICKS - 10) sound_hold(SE_BM_LV_KOOPA_SWAVE_MOVE, mario, fx_clamp(256 - off / 5, 0, 256), 128);
+        if(age > 14 && age < BOWSER_WAVE_TICKS - 10 && g_game.player.on_ground && off < FX(42)) bowser_blow(v3_sub(mario, v3_scale14(g_game.player.front, FX(50))));
     }
     for(int i = 0; i < BOWSER_FLAMES; i++){
         if(g_bowser.flame[i].left <= 0) continue;
-        g_bowser.flame[i].left--;
-        v3 up = v3_direction14(v3_add(v3_scale14(g_bowser.flame[i].up, BOWSER_GROUND), v3_scale14(g_bowser.flame[i].way, FX(13))), g_bowser.flame[i].up);
-        g_bowser.flame[i].way = v3_tangent14(g_bowser.flame[i].way, up, g_bowser.flame[i].way);
+        g_bowser.flame[i].left--; g_bowser.flame[i].age++;
+        v3 up = v3_direction14(v3_add(v3_scale14(g_bowser.flame[i].up, BOWSER_GROUND), v3_scale14(g_bowser.flame[i].way, g_bowser.flame[i].speed)), g_bowser.flame[i].up);
+        v3 way = v3_tangent14(g_bowser.flame[i].way, up, g_bowser.flame[i].way);
+        if(g_bowser.flame[i].bends){                           // these follow Mario a little
+            fx side = v3_dot14(v3_cross14(up, way), v3_sub(mario, v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND))));
+            way = v3_rotate_axis14(way, up, side > 0 ? g_bowser.flame[i].bends : -g_bowser.flame[i].bends);
+        }
+        g_bowser.flame[i].way = way;
         g_bowser.flame[i].up = up;
-        v3 at = v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND + FX(60)));
-        if(hazard_near(at, FX(60) + C_BODY_RADIUS)){ bowser_blow(at); g_bowser.flame[i].left = 0; }
+        v3 at = v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND + bowser_flame_high(i)));
+        if(g_bowser.flame[i].age >= 30 && hazard_near(at, FX(80) + C_BODY_RADIUS)){ bowser_burn(at); sound_play(SE_OJ_KOOPA_FIRE_EXPLODE, at); g_bowser.flame[i].left = 0; }
     }
 }
 
 static v3 bowser_chest(const Actor* a, fx high){ return v3_add(a->position, v3_scale14(a->up, high)); }
 static bool bowser_spun(const Actor* a, fx reach){ return g_mario.attack_timer > 0 && hazard_near(bowser_chest(a, FX(180)), reach + C_BODY_RADIUS); }
-static void bowser_body(Actor* a, fx reach){
-    if(!hazard_near(bowser_chest(a, FX(200)), reach + C_BODY_RADIUS)) return;
-    if(g_mario.attack_timer > 0){         // a spin does nothing to him here, but it pushes Mario off
-        mario_take_off(JUMP_FORCED, v3_add(v3_scale14(g_game.player.up, V16(14)), v3_scale14(bowser_to_mario(a), V16(9))), true);
-        g_mario.attack_timer = 0;
-        audio_play_effect(SFX_ENEMY_HIT, 3);
-    } else bowser_blow(bowser_chest(a, FX(100)));
+static bool bowser_tail_spun(const Actor* a){                  // from behind
+    v3 tail = v3_sub(bowser_chest(a, FX(130)), v3_scale14(a->front, FX(210)));
+    return g_mario.attack_timer > 0 && v3_dot14(bowser_to_mario(a), a->front) < R14(0.35f) && hazard_near(tail, FX(230) + C_BODY_RADIUS);
 }
-static void bowser_push_mario(const Actor* a){                 // away from him after a spin that worked
+static void bowser_throw_mario(const Actor* a, int up, int away){                                    // off him, without being hurt
     g_mario.attack_timer = 0;
-    mario_take_off(JUMP_FORCED, v3_add(v3_scale14(g_game.player.up, V16(16)), v3_scale14(bowser_to_mario(a), V16(7))), true);
+    mario_take_off(JUMP_FORCED, v3_add(v3_scale14(g_game.player.up, V16(up)), v3_scale14(bowser_to_mario(a), V16(away))), true);
     camera_shake(1);
+}
+static void bowser_push(const Actor* a, fx reach){             // he is only in the way
+    fx far = bowser_far(a), most = reach + C_BODY_RADIUS;
+    if(far < most && g_bowser.lift < FX(120)) mario_nudge(v3_scale14(bowser_to_mario(a), fx_min(most - far, FX(24))));
+}
+// Mario at his body: a spin meets his guard, and at the tail a swing of it that throws Mario far; who only touches him is hurt
+static bool bowser_body(Actor* a, bool guards){
+    if(!hazard_near(bowser_chest(a, FX(200)), FX(190) + C_BODY_RADIUS)) return false;
+    if(g_mario.attack_timer <= 0){ bowser_blow(bowser_chest(a, FX(100))); return false; }
+    int32_t ahead = v3_dot14(bowser_to_mario(a), a->front);
+    bool tail = ahead < R14(-0.55f);
+    audio_play_effect(SFX_ENEMY_HIT, 3);
+    bowser_throw_mario(a, tail ? 20 : 14, tail ? 22 : 10);
+    if(!guards || g_bowser.lift) return false;
+    bowser_stand();
+    if(!tail) sound_play(SE_BV_KOOPA_GUARD, a->position);
+    actor_set_state(a, BOWSER_GUARD, tail ? ANIM_BOWSER_TAIL : ahead > R14(0.4f) ? ANIM_BOWSER_GUARDFACE : ANIM_BOWSER_GUARDBODY);
+    return true;
 }
 
 // To the planet: along the sling star next to him, without a spin
@@ -252,25 +318,150 @@ static bool bowser_bulb_hits(const Actor* a, fx high){
     return false;
 }
 
-static void bowser_attack(Actor* a){
-    static const int16_t anims[] = {[BOWSER_JUMPSTART] = ANIM_BOWSER_JUMPSTART, [BOWSER_FIRESTART] = ANIM_BOWSER_FIRESTART, [BOWSER_ROLLSTART] = ANIM_BOWSER_ROLLSTART};
-    int next = bowser_attacks[a->health + (bowser_last() ? 2 : bowser_second()) * BOWSER_HITS][g_bowser.step++ & 3];
-    g_bowser.waves = false;
-    if(next == BOWSER_JUMPSTART && (a->health || bowser_second() || bowser_last())) g_bowser.waves = !(g_bowser.jumps++ & 1);     // every other jump, so there is always one to use
-    g_bowser.waves_left = g_bowser.waves && bowser_hurry(a) > 1;
-    actor_set_state(a, next, g_bowser.waves ? ANIM_BOWSER_WAVESTART : anims[next]);
-    hazard_sound(a->position, SFX_ICEKING_PRE_ATTACK);
-}
 static int bowser_plate_below(const Actor* a){
     if(!bowser_glassy()) return -1;
     for(int i = 0; i < BOWSER_PLATES; i++)
-        if(!g_bowser.broken[i] && v3_dot14(a->up, bowser_plate(i)) > R14(0.921f)) return i;                // 23 degrees; the glass ends at 31
+        if(!g_bowser.broken[i] && v3_dot14(a->up, bowser_plate(i)) > R14(0.948f)) return i;                // 18.5 degrees: the frame ends at 17.6
     return -1;
+}
+static void bowser_lids_break(const Actor* a){                 // once each. The last planet has none
+    if(bowser_last()) return;
+    for(int i = 0; i < BOWSER_LIDS; i++){
+        if(g_bowser.lids >> i & 1 || v3_dot14(a->up, bowser_lid(i)) < R14(0.956f)) continue;                 // 17 degrees
+        v3 at = v3_add(g_bowser.middle, v3_scale14(bowser_lid(i), BOWSER_GROUND + FX(60)));
+        g_bowser.lids |= 1 << i;
+        sound_play(bowser_lid_coin(i) ? SE_OJ_KOOPA_PLATE_COIN_BRK : SE_OJ_KOOPA_PLATE_PLN_BRK, at);
+        collectibles_pop(bowser_lid_coin(i) ? OBJ_COIN : OBJ_STARBIT, at, bowser_lid(i), bowser_lid_coin(i) ? 1 : 5);
+    }
+}
+
+// --- which attack follows, as in the original: three fights with an order of their own ---
+static void bowser_waves(Actor* a){
+    int level = bowser_level(a);
+    g_bowser.steps = (uint8_t)(bowser_first() ? level : level == 3 && (bowser_second() || bowser_angry(a)) ? 5 : 3);
+    g_bowser.count = 0;
+    bowser_stand();
+    actor_set_state(a, BOWSER_WAVESTART, ANIM_BOWSER_WAVESTART);
+}
+static void bowser_fires(Actor* a, bool longer){
+    int level = bowser_level(a);
+    g_bowser.steps = (uint8_t)(longer ? 16 : bowser_first() ? (level == 3 ? 5 : 3) : bowser_second() ? 5 : bowser_angry(a) ? (level == 3 ? 10 : 5) : 3);
+    g_bowser.count = longer;
+    bowser_stand();
+    actor_set_state(a, BOWSER_FIRESTART, ANIM_BOWSER_FIRESTART);
+}
+static void bowser_drops(Actor* a){
+    g_bowser.count = 0;
+    g_bowser.steps = (uint8_t)(bowser_second() ? 2 : bowser_angry(a) ? 2 : 3);
+    bool runs = bowser_first() || (bowser_last() && bowser_far(a) > FX(2000));
+    actor_set_state(a, runs ? BOWSER_DROPRUN : BOWSER_DROPSTART, runs ? ANIM_BOWSER_RUN : ANIM_BOWSER_DROPSTART);
+}
+static void bowser_spins(Actor* a){
+    g_bowser.steps = (uint8_t)bowser_level(a);
+    g_bowser.count = 0;
+    bowser_stand();
+    actor_set_state(a, BOWSER_SPINWAIT, ANIM_BOWSER_WAIT);
+}
+static void bowser_rolls(Actor* a, bool at_once){
+    g_bowser.steps = (uint8_t)(at_once ? 1 : bowser_boulder() ? 60 : bowser_bulbs() ? 30 : bowser_angry(a) ? 75 : 90);
+    bowser_stand();
+    actor_set_state(a, BOWSER_ROLLWAIT, ANIM_BOWSER_WAIT);
+}
+static void bowser_main_attack(Actor* a){
+    int level = bowser_level(a);
+    g_bowser.hurt_him = false;
+    if(bowser_boulder()){ bowser_waves(a); return; }
+    if(bowser_bulbs()){ bowser_fires(a, false); return; }
+    if(!g_bowser.begun){                                       // the first time on this planet
+        g_bowser.begun = true;
+        if(bowser_second()) bowser_spins(a); else if(bowser_last()) bowser_rolls(a, false); else bowser_waves(a);
+    } else if(bowser_first()){ if(level == 1) bowser_waves(a); else bowser_fires(a, false); }
+    else if(bowser_second()) bowser_fires(a, level > 1);
+    else if(bowser_angry(a)) bowser_fires(a, true);
+    else bowser_waves(a);
+}
+static void bowser_battle(Actor* a){                           // the first attack, and that after each hit
+    int level = bowser_level(a);
+    g_bowser.begun = g_bowser.hurt_him = g_bowser.finish = false;
+    if(!bowser_glassy()) bowser_main_attack(a);
+    else if(bowser_first()){ if(level == 1) bowser_waves(a); else bowser_fires(a, false); }
+    else if(bowser_second()){ if(level == 1) bowser_waves(a); else bowser_fires(a, true); }
+    else if(bowser_angry(a)) bowser_fires(a, true);
+    else bowser_waves(a);
+}
+static void bowser_away(Actor* a){                             // Mario is hurt: he gives him room
+    g_bowser.hurt_him = false;
+    if(bowser_glassy() && bowser_far(a) > FX(1500)){ actor_set_state(a, BOWSER_CHASE, ANIM_BOWSER_RUN); return; }
+    bowser_stand();
+    actor_set_state(a, BOWSER_AWAYSTART, ANIM_BOWSER_LEAPSTART);
+}
+enum { AFTER_WAVES, AFTER_FIRE, AFTER_LONGFIRE, AFTER_DROP, AFTER_SPIN, AFTER_ROLL, AFTER_GUARD };
+static void bowser_after(Actor* a, int what){
+    bool hurt = g_bowser.hurt_him || bowser_mario_hurt();
+    bowser_stand();
+    g_bowser.hurt_him = false;
+    if(bowser_boulder()){                                      // waves and the boulder in turn
+        if(hurt) bowser_away(a); else if(what == AFTER_WAVES) bowser_rolls(a, false); else bowser_waves(a);
+    } else if(bowser_bulbs()){                                 // fire and his shell in turn
+        if(hurt) bowser_away(a); else if(what == AFTER_FIRE) bowser_rolls(a, false); else bowser_fires(a, false);
+    } else switch(what){
+    case AFTER_WAVES:
+        if(bowser_first()){
+            g_bowser.steps = (uint8_t)(60 + bowser_random(60));
+            g_bowser.way = v3_rotate_axis14(a->front, a->up, DEG(1) * (bowser_random(180) - 90));
+            actor_set_state(a, BOWSER_WANDER, ANIM_BOWSER_WALK);
+        } else if(bowser_second()) bowser_spins(a); else bowser_rolls(a, false);
+        break;
+    case AFTER_FIRE: if(bowser_second()) bowser_spins(a); else bowser_waves(a); break;
+    case AFTER_LONGFIRE: bowser_waves(a); break;
+    case AFTER_DROP: if(hurt) bowser_away(a); else bowser_main_attack(a); break;
+    case AFTER_SPIN: case AFTER_ROLL: if(hurt) bowser_away(a); else bowser_drops(a); break;
+    case AFTER_GUARD: if(bowser_first()) bowser_drops(a); else if(bowser_second()) bowser_spins(a); else bowser_rolls(a, false); break;
+    }
+}
+
+// A spin that works: he slides off on his back; the next one is the hit
+static void bowser_tail_start(Actor* a, bool finish){
+    int start = bowser_level(a) == 1 && !finish ? 0 : V8(40);
+    a->front = v3_neg(bowser_to_mario(a));
+    bowser_stand();
+    g_bowser.run = v3_scale14(a->front, start);
+    g_bowser.finish = finish;
+    g_bowser.hurt_him = false;
+    audio_play_effect(SFX_ENEMY_HIT, 4);
+    sound_play(finish ? SE_BM_KOOPA_DAMAGE_L : SE_BM_KOOPA_DAMAGE_S, a->position);
+    sound_play(finish ? SE_BV_KOOPA_FLIP_DAMAGE_M : SE_BV_KOOPA_TAIL_RUN_START, a->position);
+    sound_here(finish ? SE_SY_VS_BOSS_DAMAGE_2 : SE_SY_VS_BOSS_DAMAGE_1);
+    audio_music_state(3, 30);
+    memset(g_bowser.flame, 0, sizeof g_bowser.flame);
+    bowser_throw_mario(a, 14, 6);
+    actor_set_state(a, BOWSER_TAILSTART, finish ? ANIM_BOWSER_BURNSTART : ANIM_BOWSER_TAILSTART);
+}
+static bool bowser_last_hit(const Actor* a){ return a->health + 1 >= (bowser_last() ? 3 * BOWSER_ROUND : BOWSER_HITS); }
+static void bowser_hit(Actor* a){
+    bool strong = bowser_last() ? bowser_angry(a) : bowser_level(a) == 3;                            // here he dashes off once more
+    if(strong && !g_bowser.finish){ bowser_tail_start(a, true); return; }
+    bool over = bowser_last_hit(a);
+    audio_play_effect(SFX_ENEMY_DEFEAT, 4);
+    sound_play(SE_BM_KOOPA_DAMAGE_L, a->position);
+    sound_play(over ? SE_BV_KOOPA_FLIP_DAMAGE_L : SE_BV_KOOPA_FLIP_DAMAGE_M, a->position);
+    if(over){ sound_here(SE_SY_VS_BOSS_LAST_HIT); sound_here(SE_SY_VS_KOOPA_LAST_HIT); } else sound_here(SE_SY_VS_BOSS_DAMAGE_3);
+    audio_music_state(4, 30);
+    v3 away = v3_neg(bowser_to_mario(a));
+    bowser_stand();
+    g_bowser.run = v3_scale14(away, V8(35));
+    g_bowser.rise = bowser_level(a) == 3 ? V8(60) : V8(40);
+    a->front = v3_neg(away);
+    a->health++;
+    memset(g_bowser.wave, 0, sizeof g_bowser.wave);
+    bowser_throw_mario(a, 16, 7);
+    actor_set_state(a, BOWSER_DOWN, ANIM_BOWSER_DOWN);
 }
 
 static void bowser_ends(Actor* a){
-    if(a->timer == 1) audio_play_effect(SFX_ICEKING_DEAD, 5);
-    if(a->timer % 24 == 12){ camera_shake(1); hazard_sound(a->position, SFX_ROCK_BREAK); }
+    if(a->timer == 1) sound_play(SE_BV_KOOPA_BATTLE_END_FALL, a->position);
+    if(a->timer == 70) sound_play(SE_BM_KOOPA_DOWN_LAST_IMPACT, a->position);
+    if(a->timer % 24 == 12) camera_shake(1);
     if(a->timer < 150) return;
     audio_play_effect(SFX_BOSS_BUG_EXPLODE, 5);
     v3 up = a->up;
@@ -283,18 +474,28 @@ static void bowser_ends(Actor* a){
 }
 
 static void bowser_think(Actor* a){
+    static const BowserMove still = MOVE(0, 1, 0.9f, 0), wander = MOVE(0.5f, 1, 0.9f, 1.3f), search = MOVE(0, 1, 0.9f, 2.4f), chase = MOVE(1.5f, 1, 0.9f, 3), runs = MOVE(3, 1, 0.9f, 3), brakes = MOVE(0, 1, 0.95f, 0),
+        rises = MOVE(0, 1, 1, 3), waits = MOVE(0, 0, 0.9f, 2), jump = MOVE(0, 1.5f, 1, 0), jump_last = MOVE(0, 2, 1, 0), fires = MOVE(0, 1, 0.9f, 2), away = MOVE(0, 1, 1, 0),
+        spin1 = MOVE(2, 1, 0.9f, 0), spin2 = MOVE(3, 1, 0.9f, 0.5f), spin_ends = MOVE(1, 1, 0.9f, 0), spin_start = MOVE(0, 1, 0.9f, 5), even = MOVE(0, 1, 0.95f, 0.5f),
+        curls = MOVE(0, 0.5f, 1, 3), uncurls = MOVE(0, 1, 0.95f, 1),
+        rock = MOVE(1.1f, 2, 0.95f, 1.5f), rock_fast = MOVE(1.5f, 2, 0.95f, 1.5f), shell2 = MOVE(3, 2, 0.9f, 1), shell2_fast = MOVE(4.5f, 2, 0.9f, 1), shell3 = MOVE(8, 2, 0.8f, 0.5f), shell3_fast = MOVE(10, 2, 0.8f, 1),
+        burnt = MOVE(1.8f, 1.5f, 0.95f, 3), slows = MOVE(0, 1, 0.9f, 0), stops = MOVE(0, 1, 0.98f, 0), falls = MOVE(0, 2, 1, 0);
+    static const BowserMove flees[3] = {MOVE(7, 1.5f, 0.8f, 0), MOVE(7, 1.5f, 0.8f, 0.2f), MOVE(7, 1.5f, 0.8f, 0.4f)};
+    static const BowserMove slides_slow = MOVE(0.8f, 1.5f, 0.8f, 0), slides = MOVE(6, 1.5f, 0.8f, 0), slides_fast = MOVE(8, 1.5f, 0.8f, 0), slides_last = MOVE(13, 3, 0.8f, 0);
     const Player* p = &g_game.player;
     if(a->state == BOWSER_GONE || p->action == MA_DEATH) return;
-    int hurry = bowser_hurry(a);
     bool on_planet = bowser_mario_here();
+    int tick = a->anim_frame >> 8;                             // the sounds that belong to his animation
+    if(a->anim != g_bowser.last_anim || tick < g_bowser.last_tick) g_bowser.last_tick = -1;
+    if(!(a->flags & ACTOR_HIDDEN)) sound_cues(bowser_cues, a->anim, g_bowser.last_tick, tick, a->position);
+    g_bowser.last_anim = (int16_t)a->anim; g_bowser.last_tick = (int16_t)tick;
 
     switch(a->state){                                          // on the platform
     case BOWSER_AWAY:
         actor_turn_toward(a, actor_to_mario(a), DEG(3));
         if(on_planet && p->on_ground) goto falls;
         if(!p->on_ground || v3_length_squared64(v3_sub(p->figure.position, a->position)) > (uint64_t)FX(1500) * FX(1500)) return;
-        audio_play_music(MUSIC_MBGM_BOSS_04);
-        audio_play_effect(SFX_ICEKING_MEET, 4);
+        audio_play_music(MUSIC_MEET_KOOPA);
         boss_restart_here(0, 1);
         actor_set_state(a, BOWSER_ROAR, ANIM_BOWSER_ROAR);
         return;
@@ -304,7 +505,7 @@ static void bowser_think(Actor* a){
         return;
     case BOWSER_LEAPSTART:
         if(a->timer < 30) return;
-        audio_play_effect(SFX_ICEKING_JUMP, 4);
+        sound_play(SE_BM_KOOPA_JUMP, a->position); sound_play(SE_BV_KOOPA_JUMP, a->position);
         actor_set_state(a, BOWSER_LEAP, ANIM_BOWSER_LEAP);
         return;
     case BOWSER_LEAP:
@@ -315,12 +516,14 @@ static void bowser_think(Actor* a){
         if(bowser_last() && a->timer < 60) return;
         if(!on_planet || !p->on_ground) return;
     falls:
-        audio_play_music(MUSIC_MBGM_BOSS_04);
+        audio_play_music(bowser_last() && bowser_planet() == 2 ? MUSIC_BOSS_KOOPA_FINAL : MUSIC_BOSS_KOOPA);
+        audio_music_state(1, 0);
         if(bowser_last()) g_bowser_reached = g_bowser.planet;
         a->flags &= ~ACTOR_HIDDEN;                             // comes down in front of Mario, a third of the way around
         a->up = v3_rotate_axis14(bowser_mario_up(), v3_cross14(p->front, bowser_mario_up()), -DEG(55));
         a->up = v3_direction14(a->up, p->up);
         a->front = v3_neg(v3_tangent14(p->front, a->up, p->front));
+        bowser_stand();
         g_bowser.lift = FX(1500);
         actor_set_state(a, BOWSER_FALLS, ANIM_BOWSER_DROP);
         break;
@@ -328,182 +531,377 @@ static void bowser_think(Actor* a){
 
     if(!on_planet && a->state < BOWSER_ENDS) return;
     bowser_hazards_tick();
-    v3 to = bowser_to_mario(a);
-    if(bowser_bulbs() && a->state >= BOWSER_LANDS && a->state <= BOWSER_ROLLEND && a->state != BOWSER_JUMP && a->state != BOWSER_DROP && bowser_bulb_hits(a, FX(210))) goto tipped;
+    v3 to = bowser_to_mario(a), from = v3_neg(to);
+    int level = bowser_level(a);
+    bool angry = bowser_angry(a);
+    if(bowser_bulbs() && ((a->state >= BOWSER_FIRESTART && a->state <= BOWSER_LONGFIRE) || a->state == BOWSER_ROLL) && bowser_bulb_hits(a, a->state == BOWSER_ROLL ? 0 : FX(210))){ bowser_tail_start(a, false); bowser_place(a); return; }
+    if(a->state >= BOWSER_WANDER && a->state <= BOWSER_CHASE && bowser_mario_hurt()) bowser_away(a);
     switch(a->state){
     case BOWSER_FALLS:
+        sound_hold(SE_BM_LV_KOOPA_FALL_TO_PLANET, a->position, 256, 128);
         g_bowser.lift = fx_max(g_bowser.lift - FX(30), 0);
         if(g_bowser.lift) break;
         camera_shake(1);
-        audio_play_effect(SFX_ICEKING_LAND, 4);
+        sound_play(SE_BM_KOOPA_LAND, a->position); sound_play(SE_BV_KOOPA_LAND_HEAVY, a->position);
         actor_set_state(a, BOWSER_LANDS, ANIM_BOWSER_LAND);
         break;
     case BOWSER_LANDS:
-        if(bowser_anim_over(a, 50)) actor_set_state(a, BOWSER_WALK, ANIM_BOWSER_WALK);
+        if(a->timer >= 50) bowser_battle(a);
         break;
-    case BOWSER_WALK: {
-        actor_turn_toward(a, to, DEG(3));
-        if(hurry > 1 && a->anim != ANIM_BOWSER_RUN) actor_set_anim(a, ANIM_BOWSER_RUN);
-        bowser_move(a, a->front, FX(hurry > 1 ? 8 : 5));
-        bowser_body(a, FX(190));
-        if(a->timer % (hurry > 1 ? 28 : 40) == 10) hazard_sound(a->position, SFX_BOSS_BUG_CLOSE_FEET);
-        if(a->state == BOWSER_WALK && a->timer >= 150 - 25 * hurry && p->on_ground) bowser_attack(a);
-        break; }
 
-    case BOWSER_JUMPSTART:
-        actor_turn_toward(a, to, DEG(5));
-        if(!bowser_anim_over(a, 30)) break;
-        audio_play_effect(SFX_ICEKING_JUMP, 3);
-        actor_set_state(a, BOWSER_JUMP, g_bowser.waves ? ANIM_BOWSER_WAVEJUMP : ANIM_BOWSER_DROPRISE);
+    // --- looking for Mario ---
+    case BOWSER_WANDER:
+        g_bowser.way = v3_tangent14(g_bowser.way, a->up, a->front);
+        bowser_go(a, &wander, g_bowser.way);
+        if(bowser_body(a, true)) break;
+        if(bowser_sees(a, FX(1800), R14(-0.5f))) actor_set_state(a, BOWSER_FIND, ANIM_BOWSER_JUMPSTART);
+        else if(a->timer >= g_bowser.steps) actor_set_state(a, BOWSER_SEARCH, ANIM_BOWSER_SEARCH);
         break;
-    case BOWSER_JUMP: {                                        // up and over to where Mario is; waves go off where he stands
-        int t = fx_min(a->timer, 40);
-        g_bowser.lift = BOWSER_HIGH * t * (80 - t) / 1600;
-        if(!g_bowser.waves){
-            actor_turn_toward(a, to, DEG(8));
-            fx far = v3_length_exact(v3_reject14(v3_sub(p->figure.position, g_bowser.middle), a->up));
-            if(a->timer < BOWSER_JUMP_TICKS - 14 && (far > FX(20) || v3_dot14(bowser_mario_up(), a->up) < 0)) bowser_move(a, to, fx_min(far / 8 + FX(2), FX(34 + 3 * hurry)));
+    case BOWSER_SEARCH:
+        bowser_go(a, &search, to);
+        if(bowser_body(a, true)) break;
+        if(a->timer >= 60){
+            if(bowser_first() && bowser_sees(a, FX(1000), 0)){ bowser_drops(a); break; }
+            if(bowser_sees(a, FX(1800), R14(-0.5f))){ bowser_main_attack(a); break; }
         }
-        if(a->timer >= (g_bowser.waves ? 50 : BOWSER_JUMP_TICKS)) actor_set_state(a, BOWSER_DROP, ANIM_BOWSER_DROP);
-        break; }
-    case BOWSER_DROP: {
-        g_bowser.lift = fx_max(g_bowser.lift - FX(55), 0);
-        if(g_bowser.lift) break;
+        if(a->timer >= 120) bowser_waves(a);
+        break;
+    case BOWSER_FIND:
+        if(a->timer == 1) g_bowser.rise = V8(10);
+        if(bowser_go(a, &chase, to) && a->timer >= 29) actor_set_state(a, BOWSER_CHASE, ANIM_BOWSER_RUN);
+        break;
+    case BOWSER_CHASE:
+        bowser_go(a, &chase, to);
+        if(bowser_body(a, true)) break;
+        if(bowser_first() && (bowser_far(a) < FX(500) || (a->timer >= 60 && bowser_sees(a, FX(1000), 0)))) bowser_drops(a);
+        else if(a->timer >= 90) bowser_main_attack(a);
+        else if(!bowser_sees(a, FX(2200), R14(-0.574f))){ g_bowser.steps = 60; g_bowser.way = to; actor_set_state(a, BOWSER_WANDER, ANIM_BOWSER_WALK); }
+        break;
+    case BOWSER_GUARD:
+        bowser_go(a, &stops, to);
+        if(a->timer >= (a->anim == ANIM_BOWSER_TAIL ? 79 : a->anim == ANIM_BOWSER_GUARDFACE ? 44 : 55)) bowser_after(a, AFTER_GUARD);
+        break;
+
+    case BOWSER_AWAYSTART:
+        if(a->timer < 31) break;
+        sound_play(SE_BM_KOOPA_JUMP, a->position); sound_play(SE_BV_KOOPA_JUMP, a->position);
+        g_bowser.run = v3_scale14(a->front, -V8(20));
+        g_bowser.rise = V8(35);
+        actor_set_state(a, BOWSER_AWAYJUMP, ANIM_BOWSER_LEAP);
+        break;
+    case BOWSER_AWAYJUMP:
+        if(!bowser_go(a, &away, to)) break;
+        sound_play(SE_BM_KOOPA_LAND, a->position);
         camera_shake(1);
-        audio_play_effect(SFX_ICEKING_HIP_DROP, 4);
+        bowser_stand();
+        actor_set_state(a, BOWSER_AWAYLAND, ANIM_BOWSER_LEAPLAND);
+        break;
+    case BOWSER_AWAYLAND:
+        if(a->timer < 49) break;
+        if(bowser_last() && level == 3){ g_bowser.begun = true; bowser_rolls(a, true); } else bowser_main_attack(a);
+        break;
+
+    // --- waves ---
+    case BOWSER_WAVESTART:
+        bowser_go(a, &still, to);
+        if(bowser_body(a, true)) break;
+        if(a->timer < (a->anim == ANIM_BOWSER_WAVESTART ? 29 : 14)) break;
+        g_bowser.rise = g_bowser.count ? V8(40) : V8(50);
+        g_bowser.count++;
+        sound_play(SE_BM_KOOPA_JUMP, a->position);
+        actor_set_state(a, BOWSER_WAVEJUMP, g_bowser.count >= g_bowser.steps ? ANIM_BOWSER_WAVELAST : g_bowser.count == 1 ? ANIM_BOWSER_WAVEJUMP : ANIM_BOWSER_JUMPFAST);
+        break;
+    case BOWSER_WAVEJUMP:
+        if(!bowser_go(a, bowser_last() ? &jump_last : &jump, to)) break;
+        camera_shake(1);
+        sound_play(SE_BM_KOOPA_LAND, a->position); sound_play(SE_BM_KOOPA_SWAVE_SHOOT, a->position);
         bowser_crush(a, FX(420));
         if(hazard_near(a->position, FX(300) + C_BODY_RADIUS)) bowser_blow(a->position);
-        int plate = g_bowser.waves ? -1 : bowser_plate_below(a);
-        if(plate >= 0){                                        // through the glass
-            g_bowser.broken[plate] = 1500;
-            audio_play_effect(SFX_CRYSTAL_CAGE_S_BREAK, 4);
-            actor_set_state(a, BOWSER_BURNSTART, ANIM_BOWSER_BURNSTART);
+        bowser_wave(a->up);
+        actor_set_state(a, BOWSER_WAVELAND, g_bowser.count >= g_bowser.steps ? ANIM_BOWSER_WAVELAND : ANIM_BOWSER_LANDFAST);
+        break;
+    case BOWSER_WAVELAND:
+        if(bowser_body(a, true)) break;
+        if(g_bowser.count >= g_bowser.steps){ if(a->timer >= 50) bowser_after(a, AFTER_WAVES); }
+        else if(a->timer >= (bowser_first() ? 15 : angry ? 5 : 10)) actor_set_state(a, BOWSER_WAVESTART, ANIM_BOWSER_JUMPSTARTFAST);
+        break;
+
+    // --- drops onto Mario ---
+    case BOWSER_DROPRUN:
+        bowser_go(a, &runs, to);
+        if(bowser_body(a, true)) break;
+        if(bowser_far(a) < FX(1000) || a->timer >= 180) actor_set_state(a, BOWSER_DROPSTART, ANIM_BOWSER_DROPSTART);
+        break;
+    case BOWSER_DROPSTART:
+        bowser_go(a, &brakes, to);
+        if(bowser_body(a, true)) break;
+        if(a->timer < 29) break;
+        sound_play(SE_BM_KOOPA_JUMP, a->position); sound_play(SE_BV_KOOPA_JUMP, a->position);
+        g_bowser.rise = V8(50);
+        actor_set_state(a, BOWSER_DROPRISE, ANIM_BOWSER_DROPRISE);
+        break;
+    case BOWSER_DROPRISE: {
+        fx far = v3_dot14(bowser_mario_up(), a->up) < 0 ? BOWSER_GROUND : v3_length_exact(v3_reject14(v3_sub(p->figure.position, g_bowser.middle), a->up));
+        g_bowser.run = v3_scale14(a->front, fx_min(far * 256 / fx_max(51 - a->timer, 1), V8(20)));
+        bowser_go(a, &rises, to);
+        if(g_bowser.rise <= 0) actor_set_state(a, BOWSER_DROPWAIT, -1);
+        break; }
+    case BOWSER_DROPWAIT:                                      // hangs in the air, and remembers where Mario was then
+        if(a->timer == 1){ g_bowser.aim = bowser_mario_up(); g_bowser.rise = 0; }
+        bowser_go(a, &waits, to);
+        if(a->timer < (bowser_first() ? 30 : 15)) break;
+        g_bowser.run = V3(0, 0, 0);
+        g_bowser.floor = 0;
+        sound_play(SE_BV_KOOPA_HIPDROP, a->position);
+        g_bowser.turn = fx_clamp(v3_length_exact(v3_sub(v3_add(g_bowser.middle, v3_scale14(g_bowser.aim, BOWSER_GROUND)), a->position)) / FX(35) + 10, 12, 90);       // ticks of the dive
+        actor_set_state(a, BOWSER_DROP, ANIM_BOWSER_DROP);
+        break;
+    case BOWSER_DROP: {
+        int left = g_bowser.turn - a->timer;
+        if(left > 0){
+            v3 way = v3_sub(g_bowser.aim, v3_scale14(a->up, v3_dot14(g_bowser.aim, a->up)));
+            fx far = (v3_length_exact(way) * BOWSER_GROUND >> 6) / left;                             // 1/256
+            if(far) bowser_slide(a, v3_scale14(v3_tangent14(way, a->up, a->front), far));
+            g_bowser.high -= g_bowser.high / left;
+            g_bowser.lift = g_bowser.high >> 8;
             break;
         }
+        bowser_stand();
+        camera_shake(1);
+        bowser_crush(a, FX(420));
+        if(hazard_near(a->position, FX(300) + C_BODY_RADIUS)) bowser_blow(a->position);
+        sound_play(SE_BM_KOOPA_LAND, a->position);
+        int plate = bowser_plate_below(a);
+        if(plate >= 0){                                        // into the lava
+            g_bowser.broken[plate] = BOWSER_LENS_TICKS;
+            sound_play(SE_OJ_KOOPA_PLATE_LAVA_ST, a->position);
+            sound_play(SE_BM_KOOPA_BURN, a->position); sound_play(SE_BV_KOOPA_BURN_START, a->position);
+            audio_music_state(2, 90);
+            g_bowser.rise = V8(80);
+            g_bowser.escape = 0;
+            g_bowser.finish = false;
+            actor_set_state(a, BOWSER_ESCAPESTART, ANIM_BOWSER_ESCAPESTART);
+            break;
+        }
+        bowser_lids_break(a);
         bowser_wave(a->up);
-        actor_set_state(a, BOWSER_DROPLAND, g_bowser.waves ? ANIM_BOWSER_WAVELAND : ANIM_BOWSER_DROPLAND);
+        g_bowser.count++;
+        actor_set_state(a, BOWSER_DROPLAND, ANIM_BOWSER_DROPLAND);
         break; }
     case BOWSER_DROPLAND:
-        if(a->timer > 10) bowser_body(a, FX(190));
-        if(a->state != BOWSER_DROPLAND || !bowser_anim_over(a, 55)) break;
-        if(g_bowser.waves && g_bowser.waves_left){             // and once more
-            g_bowser.waves_left--;
-            actor_set_state(a, BOWSER_JUMP, ANIM_BOWSER_WAVEJUMP);
-            audio_play_effect(SFX_ICEKING_JUMP, 3);
-        } else actor_set_state(a, BOWSER_WALK, ANIM_BOWSER_WALK);
+        if(a->timer > 10 && bowser_body(a, true)) break;
+        if(a->timer < 54) break;
+        if(g_bowser.count >= g_bowser.steps || g_bowser.hurt_him || bowser_mario_hurt()) bowser_after(a, AFTER_DROP);
+        else actor_set_state(a, BOWSER_DROPRUN, ANIM_BOWSER_RUN);
         break;
 
+    // --- fire ---
     case BOWSER_FIRESTART:
-        actor_turn_toward(a, to, DEG(4));
-        bowser_body(a, FX(190));
-        if(bowser_anim_over(a, 72)) actor_set_state(a, BOWSER_FIRE, ANIM_BOWSER_FIRE);
+        bowser_go(a, &fires, to);
+        if(bowser_body(a, true) || a->timer < 75) break;
+        if(g_bowser.count){ g_bowser.count = 0; actor_set_state(a, BOWSER_LONGFIRE, ANIM_BOWSER_FIRE); }
+        else actor_set_state(a, BOWSER_FIRE, -1);
         break;
-    case BOWSER_FIRE:
-        actor_turn_toward(a, to, DEG(1) + DEG(0.5f) * hurry);
-        bowser_body(a, FX(190));
-        if(a->timer % (26 - 4 * hurry) == 1){
-            bowser_flame(a, a->front);
-            hazard_sound(a->position, SFX_PLAYER_FIRE_SHOOT);
+    case BOWSER_FIRE: {                                        // one after the other
+        int wait = bowser_first() ? (level == 3 ? 30 : 45) : angry && level > 1 ? 15 : 30;
+        bowser_go(a, &fires, to);
+        if(bowser_body(a, true)) break;
+        if(bowser_mario_hurt() && bowser_glassy()){ bowser_away(a); break; }
+        if(a->timer % wait == 1){
+            if(g_bowser.count >= g_bowser.steps){ bowser_after(a, AFTER_FIRE); break; }
+            g_bowser.count++;
+            actor_restart_anim(a, ANIM_BOWSER_FIREMINI);
+            if(bowser_second()) bowser_flame(a, FX(15), 300, DEG(0.4f));
+            else bowser_flame(a, bowser_first() && level < 3 ? FX(15) : FX(30), 180, 0);
         }
-        if(bowser_anim_over(a, 130)) actor_set_state(a, BOWSER_WALK, ANIM_BOWSER_WALK);
+        break; }
+    case BOWSER_LONGFIRE:                                      // all around him
+        a->front = v3_rotate_axis14(a->front, a->up, DEG(3));
+        bowser_go(a, &still, to);
+        if(bowser_body(a, true)) break;
+        if(bowser_mario_hurt()){ bowser_away(a); break; }
+        if(a->timer % 15 != 1) break;
+        if(g_bowser.count++ >= g_bowser.steps) bowser_after(a, AFTER_LONGFIRE);
+        else bowser_flame(a, FX(15), 900, 0);
         break;
 
+    // --- spins in his shell ---
+    case BOWSER_SPINWAIT:
+        bowser_go(a, &still, to);
+        if(a->timer >= 30) actor_set_state(a, BOWSER_SPINSTART, ANIM_BOWSER_SPINSTART);
+        break;
+    case BOWSER_SPINSTART:
+        bowser_go(a, &spin_start, to);
+        if(a->timer < 35) break;
+        g_bowser.finish = false;
+        actor_set_state(a, BOWSER_SPIN, ANIM_BOWSER_SPIN);
+        break;
+    case BOWSER_SPIN:
+        bowser_go(a, a->timer > 60 ? &spin_ends : g_bowser.finish ? &spin2 : &spin1, to);
+        if(a->timer >= 5 && a->timer <= 65 && hazard_near(bowser_chest(a, FX(150)), FX(250) + C_BODY_RADIUS)){
+            if(g_mario.attack_timer > 0){                      // spin against spin: both fly back
+                sound_play(SE_BM_KOOPA_SPIN_EVEN, a->position); sound_play(SE_BV_KOOPA_GUARD, a->position);
+                bowser_throw_mario(a, 14, 12);
+                g_bowser.run = v3_scale14(from, V8(30));
+                actor_set_state(a, BOWSER_SPINEVEN, ANIM_BOWSER_SPINSTART);
+                break;
+            }
+            bowser_blow(a->position);
+        }
+        if(a->timer < 77) break;
+        if(g_bowser.hurt_him) actor_set_state(a, BOWSER_SPINEND, ANIM_BOWSER_SPINEND);
+        else if(++g_bowser.count >= g_bowser.steps) actor_set_state(a, BOWSER_SPINEND, ANIM_BOWSER_SPINEND);
+        else { g_bowser.finish = true; actor_set_state(a, BOWSER_SPINSTART, ANIM_BOWSER_SPINSTART); }
+        break;
+    case BOWSER_SPINEVEN:
+        bowser_go(a, &even, to);
+        if(a->timer < 40) break;
+        if(++g_bowser.count >= g_bowser.steps) bowser_after(a, AFTER_SPIN);
+        else { g_bowser.finish = true; actor_set_state(a, BOWSER_SPIN, ANIM_BOWSER_SPIN); }
+        break;
+    case BOWSER_SPINEND:
+        bowser_go(a, &still, to);
+        if(a->timer >= 26){ g_bowser.finish = false; bowser_after(a, AFTER_SPIN); }
+        break;
+
+    // --- rolls: in a boulder on the first planet of the last fight, else in his shell ---
+    case BOWSER_ROLLWAIT:
+        bowser_go(a, &still, to);
+        if(bowser_body(a, true)) break;
+        if(a->timer >= g_bowser.steps) actor_set_state(a, BOWSER_ROLLSTART, ANIM_BOWSER_ROLLSTART);
+        break;
     case BOWSER_ROLLSTART:
-        actor_turn_toward(a, to, DEG(4));
-        g_bowser.lift = FX(245) * fx_clamp(a->timer - 24, 0, 16) / 16;        // curled up he lies around his own middle
-        if(!bowser_anim_over(a, 75)) break;
-        g_bowser.way = to;
+        if(bowser_boulder()) sound_hold(SE_BM_LV_KOOPA_ROCK_GATHER, a->position, 256, 128);
+        if(a->timer < 24){ actor_turn_toward(a, to, DEG(3)); if(bowser_body(a, true)) break; }
+        if(a->timer == 24) g_bowser.rise = V8(20);
+        if(a->timer >= 24) bowser_go(a, &curls, to);
+        if(a->timer < 74) break;
+        g_bowser.floor = (uint8_t)0;
         g_bowser.turn = 0;
-        g_bowser.lift = bowser_boulder() ? BOWSER_BALL : 0;
+        g_bowser.run = V3(0, 0, 0);
         actor_set_state(a, BOWSER_ROLL, bowser_boulder() ? ANIM_BOWSER_ROLL : -1);
         break;
-    case BOWSER_ROLL: {                                        // in his shell, never turning quickly
-        a->front = v3_tangent14(g_bowser.way, a->up, a->front);
-        actor_turn_toward(a, to, DEG(1.1f));
-        fx speed = FX(17 + 2 * hurry);
-        bowser_move(a, a->front, speed);
-        g_bowser.turn = (g_bowser.turn + DEG(4) + DEG(0.4f) * hurry) % DEG(360);
-        if(a->timer % 16 == 0) hazard_sound(a->position, SFX_BOSS_BUG_CLOSE_FEET);
-        if(a->timer % 4 == 0) bowser_crush(a, bowser_boulder() ? FX(420) : FX(320));
-        if(bowser_boulder()){                                 // a spin at the head stops him, anywhere else it only throws Mario back
-            if(hazard_near(a->position, FX(330) + C_BODY_RADIUS) && g_mario.attack_timer > 0 && v3_dot14(to, a->front) > R14(0.45f)){ audio_play_effect(SFX_ROCK_BREAK, 4); goto tipped; }
-            if(hazard_near(a->position, FX(255) + C_BODY_RADIUS)) bowser_blow(a->position);
-        } else if(hazard_near(bowser_chest(a, FX(220)), FX(200) + C_BODY_RADIUS)) bowser_blow(a->position);
-        if(a->timer < (bowser_boulder() ? 420 : 300)) break;
-        if(bowser_boulder()) audio_play_effect(SFX_ROCK_BREAK, 4);
-        g_bowser.lift = FX(245);
-        actor_set_state(a, BOWSER_ROLLEND, ANIM_BOWSER_ROLLEND);
-        break; }
-    case BOWSER_ROLLEND:                                       // dizzy: in dome 4 that is a chance
-        g_bowser.lift = FX(245) * fx_max(40 - a->timer, 0) / 40;
-        if(bowser_second() && a->timer > 20 && bowser_spun(a, FX(290))) goto tipped;
-        if(bowser_anim_over(a, 120)) actor_set_state(a, BOWSER_WALK, ANIM_BOWSER_WALK);
-        break;
-
-    case BOWSER_BURNSTART:
-        if(a->timer == 1) audio_play_effect(SFX_ICEKING_DAMAGE, 4);
-        g_bowser.lift = FX(4) * fx_max(30 - fx_abs(a->timer - 30), 0);
-        if(!bowser_anim_over(a, 60)) break;
-        g_bowser.lift = 0;
-        a->front = v3_neg(to);
-        actor_set_state(a, BOWSER_BURN, ANIM_BOWSER_BURN);
-        break;
-    case BOWSER_BURN:                                          // runs from Mario at first, then in curves
-        if(a->timer % 90 == 1) g_bowser.turn = g_game.tick & 1 ? DEG(1.3f) : -DEG(1.3f);
-        a->front = v3_rotate_axis14(a->front, a->up, g_bowser.turn);
-        bowser_move(a, a->front, FX(12 + 2 * hurry));
-        if(a->timer % 22 == 0) hazard_sound(a->position, SFX_BOSS_BUG_CLOSE_FEET);
-        if(bowser_spun(a, FX(290))) goto tipped;
-        if(hazard_near(bowser_chest(a, FX(180)), FX(190) + C_BODY_RADIUS)) bowser_blow(a->position);
-        if(a->timer >= 600) actor_set_state(a, BOWSER_BURNEND, ANIM_BOWSER_BURNEND);
-        break;
-    case BOWSER_BURNEND:
-        if(bowser_anim_over(a, 120)) actor_set_state(a, BOWSER_WALK, ANIM_BOWSER_WALK);
-        break;
-    tipped:
-        audio_play_effect(SFX_ENEMY_HIT, 4);
-        g_bowser.way = v3_neg(to);
-        bowser_push_mario(a);
-        actor_set_state(a, BOWSER_SHELL, ANIM_BOWSER_DOWN);
-        break;
-    case BOWSER_SHELL: {                                       // on his back, turning, until the second spin
-        int t = a->timer;
-        g_bowser.lift = fx_max(g_bowser.lift - FX(12), 0);
-        bowser_move(a, g_bowser.way, FX(fx_max(12 - t / 25, 3)));
-        a->front = v3_rotate_axis14(a->front, a->up, t < 200 ? DEG(9) : DEG(9) * fx_max(300 - t, 0) / 100);
-        if(t == 55) actor_set_anim(a, ANIM_BOWSER_DOWNLAND);
-        if(t > 30 && bowser_spun(a, FX(300))){
-            a->health++;
-            g_bowser.step = g_bowser.jumps = 0;
-            audio_play_effect(SFX_ENEMY_DEFEAT, 5);
-            audio_play_effect(SFX_ICEKING_DAMAGE, 4);
-            collectibles_pop_spread(OBJ_STARBIT, bowser_chest(a, FX(250)), a->up, 8, 60, 50);
-            g_bowser.way = v3_neg(to);
-            bowser_push_mario(a);
-            memset(g_bowser.flame, 0, sizeof g_bowser.flame);
-            memset(g_bowser.wave, 0, sizeof g_bowser.wave);
-            bool over = a->health >= (bowser_last() ? 3 * BOWSER_ROUND : BOWSER_HITS);
-            actor_set_state(a, over ? BOWSER_ENDS : BOWSER_HURT, over ? ANIM_BOWSER_DOWN : -1);
+    case BOWSER_ROLL: {                                        // never turning quickly
+        bool rocky = bowser_boulder();
+        const BowserMove* m = rocky ? (angry ? &rock_fast : &rock) : bowser_bulbs() ? (angry ? &shell2_fast : &shell2) : angry ? &shell3_fast : &shell3;
+        int ball = rocky ? BOWSER_ROCK_BALL : BOWSER_SHELL_BALL, most = rocky ? 900 : bowser_bulbs() ? (angry ? 300 : 600) : angry ? 320 : 280;
+        bowser_go(a, m, to);
+        bool lies = g_bowser.high <= ball << 8;
+        if(lies){ g_bowser.high = ball << 8; g_bowser.rise = 0; g_bowser.lift = ball; }
+        fx speed = v3_length_exact(g_bowser.run) >> 8;
+        g_bowser.turn = (g_bowser.turn + fx_max(speed, 8) * FX_TAU / (6 * ball)) % FX_TAU;
+        if(lies) sound_hold(rocky ? SE_BM_LV_KOOPA_CHACE_ROLL : SE_BM_LV_KOOPA_ATTACK_ROLL, a->position, 256, 128);
+        if(a->timer % 4 == 0) bowser_crush(a, ball + FX(100));
+        if(rocky && g_mario.attack_timer > 0 && hazard_near(a->position, FX(330) + C_BODY_RADIUS) && v3_dot14(to, a->front) > R14(0.45f)){      // a spin at the head that sticks out
+            sound_play(SE_BM_KOOPA_ROCK_BREAK, a->position);
+            bowser_tail_start(a, false);
             break;
         }
-        if(t >= 320) actor_set_state(a, BOWSER_RECOVER, ANIM_BOWSER_RECOVER);
+        if(hazard_near(a->position, ball - FX(20) + C_BODY_RADIUS)) bowser_blow(a->position);
+        if(a->timer < most && !g_bowser.hurt_him) break;
+        if(rocky) sound_play(SE_BM_KOOPA_ROCK_BREAK, a->position);
+        g_bowser.rise = V8(30);
+        actor_set_state(a, BOWSER_ROLLEND, ANIM_BOWSER_ROLLEND);
         break; }
-    case BOWSER_HURT:                                          // sent spinning across the planet
-        bowser_move(a, g_bowser.way, FX(fx_max(34 - a->timer / 2, 0)));
-        a->front = v3_rotate_axis14(a->front, a->up, DEG(16) * fx_max(80 - a->timer, 0) / 80);
-        if(a->timer >= 90) actor_set_state(a, BOWSER_RECOVER, ANIM_BOWSER_RECOVER);
+    case BOWSER_ROLLEND:
+        if(!bowser_go(a, &uncurls, to)) break;
+        sound_play(SE_BM_KOOPA_LAND, a->position);
+        g_bowser.run = V3(0, 0, 0);
+        actor_set_state(a, BOWSER_ROLLLAND, ANIM_BOWSER_ROLLLAND);
+        break;
+    case BOWSER_ROLLLAND:
+        if(!bowser_body(a, true) && a->timer >= 23) bowser_after(a, AFTER_ROLL);
+        break;
+
+    // --- flees with his tail on fire ---
+    case BOWSER_ESCAPESTART:
+        bowser_go(a, &burnt, from);
+        if(a->timer >= 19) actor_set_state(a, BOWSER_ESCAPEFLY, ANIM_BOWSER_ESCAPEFLY);
+        break;
+    case BOWSER_ESCAPEFLY:
+        if(!bowser_go(a, &burnt, from)) break;
+        sound_play(SE_BM_KOOPA_LAND, a->position);
+        camera_shake(1);
+        actor_set_state(a, BOWSER_ESCAPELAND, ANIM_BOWSER_ESCAPELAND);
+        break;
+    case BOWSER_ESCAPELAND:
+        bowser_go(a, &burnt, from);
+        if(bowser_tail_spun(a)){ bowser_tail_start(a, false); break; }
+        if(a->timer >= 18) actor_set_state(a, BOWSER_ESCAPE, ANIM_BOWSER_ESCAPE);
+        break;
+    case BOWSER_ESCAPE:
+        bowser_go(a, &flees[level - 1], from);
+        if(bowser_tail_spun(a)){ bowser_tail_start(a, false); break; }
+        bowser_push(a, FX(190));
+        if(++g_bowser.escape >= (bowser_first() && level == 1 ? 900 : 600)) actor_set_state(a, BOWSER_ESCAPEEND, ANIM_BOWSER_ESCAPEEND);
+        else if(a->timer > 20 && bowser_sees(a, FX(1500), R14(0.5f))) actor_set_state(a, BOWSER_ESCAPETURN, ANIM_BOWSER_ESCAPETURN);      // he sees Mario ahead and turns back
+        break;
+    case BOWSER_ESCAPETURN:
+        bowser_go(a, &slows, from);
+        if(bowser_tail_spun(a)){ bowser_tail_start(a, false); break; }
+        bowser_push(a, FX(190));
+        g_bowser.escape++;
+        if(a->timer < 95) break;
+        a->front = v3_neg(a->front);
+        actor_set_state(a, BOWSER_ESCAPE, ANIM_BOWSER_ESCAPE);
+        break;
+    case BOWSER_ESCAPEEND:
+        bowser_go(a, &brakes, from);
+        if(bowser_tail_spun(a)){ bowser_tail_start(a, false); break; }
+        if(a->timer < 134) break;
+        audio_music_state(1, 120);
+        actor_set_state(a, BOWSER_SEARCH, ANIM_BOWSER_SEARCH);
+        break;
+
+    case BOWSER_TAILSTART: case BOWSER_TAILRUN: {              // on his back, until the next spin
+        const BowserMove* m = g_bowser.finish ? &slides_last : level == 2 ? &slides : bowser_first() && level == 1 ? &slides_slow : &slides_fast;
+        bool starts = a->state == BOWSER_TAILSTART;
+        if(!starts) a->front = v3_rotate_axis14(a->front, a->up, g_bowser.turn);
+        bowser_go(a, m, from);
+        sound_hold(SE_BM_LV_KOOPA_SWOON, a->position, 256, 128);
+        sound_hold(g_bowser.finish ? SE_BM_LV_KOOPA_TAIL_RUN_FAST : SE_BM_LV_KOOPA_TAIL_RUN, a->position, 256, 128);
+        if((!starts || a->timer > 40) && bowser_spun(a, FX(270))){ bowser_hit(a); break; }
+        if((!starts || a->timer > 40) && !(bowser_first() && level == 1) && hazard_near(bowser_chest(a, FX(150)), FX(170) + C_BODY_RADIUS)) bowser_blow(a->position);
+        if(starts && a->timer >= 59){
+            g_bowser.turn = bowser_random(2) ? DEG(0.1f) : -DEG(0.1f);
+            actor_set_state(a, BOWSER_TAILRUN, g_bowser.finish ? ANIM_BOWSER_BURN : ANIM_BOWSER_TAILRUN);
+        } else if(!starts && a->timer >= (g_bowser.finish ? 480 : 600)) actor_set_state(a, BOWSER_TAILEND, ANIM_BOWSER_BURNEND);
+        break; }
+    case BOWSER_TAILEND:
+        bowser_go(a, &stops, from);
+        if(a->timer < 119) break;
+        audio_music_state(1, 120);
+        g_bowser.finish = false;
+        if(bowser_glassy()) actor_set_state(a, BOWSER_SEARCH, ANIM_BOWSER_SEARCH); else bowser_main_attack(a);
+        break;
+    case BOWSER_DOWN:                                          // the hit: he flies off
+        if(!bowser_go(a, &falls, to)) break;
+        sound_play(SE_BM_KOOPA_LAND, a->position);
+        camera_shake(1);
+        bowser_stand();
+        if(a->health >= (bowser_last() ? 3 * BOWSER_ROUND : BOWSER_HITS)){ actor_set_state(a, BOWSER_ENDS, ANIM_BOWSER_DOWNLAND); break; }
+        audio_music_state(1, 120);
+        collectibles_pop_spread(OBJ_STARBIT, bowser_chest(a, FX(250)), a->up, 10, 60, 50);
+        actor_set_state(a, BOWSER_DOWNLAND, ANIM_BOWSER_DOWNLAND);
+        break;
+    case BOWSER_DOWNLAND:
+        if(a->timer >= 84) actor_set_state(a, BOWSER_RECOVER, ANIM_BOWSER_RECOVER);
         break;
     case BOWSER_RECOVER:
-        if(!bowser_anim_over(a, 72)) break;
-        audio_play_effect(SFX_ICEKING_ANGRY1, 4);
-        if(bowser_next(a) != bowser_planet()){         // enough of this planet
+        if(a->timer < 72) break;
+        if(bowser_next(a) != bowser_planet()){                 // enough of this planet
+            if(bowser_planet() == 1) audio_music_fade(0, 120);
             actor_set_state(a, BOWSER_LEAPSTART, ANIM_BOWSER_LEAPSTART);
             return;
         }
-        actor_set_state(a, BOWSER_LANDS, ANIM_BOWSER_LAND);
+        if(bowser_last()) bowser_battle(a);
+        else actor_set_state(a, BOWSER_POWERUP, ANIM_BOWSER_ROAR);
+        break;
+    case BOWSER_POWERUP:                                       // angrier than before
+        if(a->timer > 90 && a->timer < 170 && a->timer % 10 == 0) camera_shake(1);
+        if(a->timer >= 219) bowser_battle(a);
         break;
     case BOWSER_ENDS:
-        if(a->timer == 55) actor_set_anim(a, ANIM_BOWSER_DOWNLAND);
         bowser_ends(a);
         if(a->state == BOWSER_GONE) return;
         break;
@@ -548,41 +946,99 @@ static bool bowser_camera(const StageCamera* cp, const CamTarget* t){
     return true;
 }
 
-// The eight windows of the planet: see-through, drawn after the level
+// Lenses and lids stand out of the ground, and Mario on them: a middle and rings of eight, close to the heights of the original's
+#define PLATE_LIFT FX(8)                   // the planet has fewer triangles than the original's: it would show through the frames
+#define RING8(r, y, h) {0, y, r}, {h, y, h}, {r, y, 0}, {h, y, -h}, {0, y, -r}, {-h, y, -h}, {-r, y, 0}, {-h, y, h}
+static const int16_t plate_lens_vertices[9][3] = {{0, 101, 0}, RING8(280, 30, 198)};
+static const int16_t plate_bits_vertices[9][3] = {{0, 56, 0}, RING8(250, 0, 177)};
+static const int16_t plate_coin_vertices[17][3] = {{0, 140, 0}, RING8(250, 122, 177), RING8(255, 0, 180)};
+#define CAP(k, n) {0, 1 + (k), 1 + (n), 0}
+#define WALL(k, n) {1 + (k), 9 + (k), 9 + (n), 0}, {1 + (k), 9 + (n), 1 + (n), 0}
+static const uint16_t plate_triangles[24][4] = {CAP(0, 1), CAP(1, 2), CAP(2, 3), CAP(3, 4), CAP(4, 5), CAP(5, 6), CAP(6, 7), CAP(7, 0),
+    WALL(0, 1), WALL(1, 2), WALL(2, 3), WALL(3, 4), WALL(4, 5), WALL(5, 6), WALL(6, 7), WALL(7, 0)};
+static const HoneyColGroup plate_groups[3] = {{{-280, 30, -280}, {280, 101, 280}, 0, 8}, {{-250, 0, -250}, {250, 56, 250}, 0, 8}, {{-255, 0, -255}, {255, 140, 255}, 0, 24}};
+static const HoneyColMesh plate_meshes[3] = {{plate_lens_vertices, plate_triangles, &plate_groups[0], 1}, {plate_bits_vertices, plate_triangles, &plate_groups[1], 1}, {plate_coin_vertices, plate_triangles, &plate_groups[2], 1}};
+static bool bowser_plate_at(int i, v3* at, v3* up){            // 0 to 5: a lens, from 6 on a lid. false: it is not there
+    int lid = i - BOWSER_PLATES;
+    if(!bowser_glassy() || (lid >= 0 && (bowser_last() || g_bowser.lids >> lid & 1))) return false;
+    *up = lid < 0 ? bowser_plate(i) : bowser_lid(lid);
+    *at = v3_add(g_bowser.middle, v3_scale14(*up, PLATE_LIFT + (lid < 0 ? FX(1180) : bowser_lid_coin(lid) ? FX(1200) : FX(1230))));
+    return true;
+}
+static void bowser_solid(v3 mario){
+    static const int16_t whole[3] = {256, 256, 256};
+    if(!bowser_stage() || !bowser_mario_here()) return;
+    v3 above = bowser_mario_up();
+    for(int i = 0; i < BOWSER_PLATES + BOWSER_LIDS; i++){
+        v3 at, up;
+        if(v3_dot14(above, i < BOWSER_PLATES ? bowser_plate(i) : bowser_lid(i - BOWSER_PLATES)) < R14(0.93f)) continue;       // 21 degrees: only the one he is at
+        if(!bowser_plate_at(i, &at, &up) || (i < BOWSER_PLATES && g_bowser.broken[i])) continue;
+        dyncol_add(&plate_meshes[i < BOWSER_PLATES ? 0 : 1 + bowser_lid_coin(i - BOWSER_PLATES)], at, up, v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, 0, N14_ONE)), whole, -1, 0, mario, FX(300));          // nobody's: Mario would move along with Bowser
+    }
+}
+
+// The eight windows of the planet: see-through, drawn after the level. Measured from the original's planet: they reach a little under
+// the metal on all sides. A lid lies in the middle of each,
+// and as long as it is there the glass has a hole under it
+#define PANE_SIDES 24
 static void bowser_glass(const CameraView* view){
-    const Actor* a = bowser_here();
-    if(!a || !bowser_glassy()) return;
+    static const int16_t reaches[8] = {DEG(35.5), DEG(38.5), DEG(36.5), DEG(34), DEG(33), DEG(34), DEG(36.5), DEG(38.5)};       // from the middle to the metal, every 15 degrees from where an axis is
+    if(!bowser_stage() || !bowser_glassy()) return;             // also before he comes, and when he is gone
     v3 eye = v3_sub(g_game.camera.position, g_bowser.middle);
     if(v3_length_exact(eye) > FX(9000)) return;
     uint16_t colour = bowser_second() ? (30 | 24 << 5 | 10 << 10) : (17 | 31 << 5 | 26 << 10);
-    for(int i = 0; i < BOWSER_PLATES; i++){
-        v3 up = bowser_plate(i), ring[2][9];
-        if(g_bowser.broken[i] || v3_dot14(v3_sub(eye, v3_scale14(up, BOWSER_GROUND)), up) < -FX(600) || !view_sphere_visible(view, v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND)), FX(700))) continue;
-        v3 x = v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)), y = v3_cross14(up, x), top = v3_add(g_bowser.middle, v3_scale14(up, FX(1246)));
-        for(int r = 0; r < 2; r++){
-            v2 out = fx_sin_cos(r ? DEG(32) : DEG(17));
-            for(int k = 0; k <= 8; k++){
-                v2 round = fx_sin_cos(DEG(45) * (k & 7));
-                v3 way = v3_add(v3_scale14(x, fx_mul(FX(1246), round.y)), v3_scale14(y, fx_mul(FX(1246), round.x)));
-                ring[r][k] = v3_add(g_bowser.middle, v3_add(v3_scale14(up, fx_mul(FX(1246), out.y)), V3(fx_mul(way.x, out.x), fx_mul(way.y, out.x), fx_mul(way.z, out.x))));
+    const fx high = FX(1242);
+    v3 off = g_bowser.middle;
+    for(int i = 0; i < BOWSER_LIDS; i++){
+        v3 up = bowser_lid(i);
+        if(v3_dot14(v3_sub(eye, v3_scale14(up, BOWSER_GROUND)), up) < -FX(700) || !view_sphere_visible(view, v3_add(off, v3_scale14(up, BOWSER_GROUND)), FX(800))) continue;
+        v3 x = v3_tangent14(V3(up.x > 0 ? N14_ONE : -N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)), y = v3_cross14(up, x);
+        int32_t ring[2][PANE_SIDES][3], inner[8][3];
+        bool lid = !bowser_last() && !(g_bowser.lids >> i & 1);
+        for(int k = 0; k < PANE_SIDES; k++){
+            v2 round = fx_sin_cos(DEG(15) * k);
+            for(int r = 0; r < 2; r++){
+                if(r == 0 && k % 3) continue;
+                v2 out = fx_sin_cos(r ? reaches[k & 7] : lid ? DEG(10.5) : DEG(20));
+                v3 way = v3_add(v3_scale14(x, fx_mul(high, round.y)), v3_scale14(y, fx_mul(high, round.x)));
+                v3 p = v3_add(off, v3_add(v3_scale14(up, fx_mul(high, out.y)), V3(fx_mul(way.x, out.x), fx_mul(way.y, out.x), fx_mul(way.z, out.x))));
+                int32_t* to = r ? ring[1][k] : inner[k / 3];
+                to[0] = p.x; to[1] = p.y; to[2] = p.z;
             }
         }
+        v3 top = v3_add(off, v3_scale14(up, high));
         for(int k = 0; k < 8; k++){
-            int32_t p[4][3];
-            const v3* q[4] = {&ring[0][k], &ring[1][k], &ring[1][k + 1], &ring[0][k + 1]};
-            for(int j = 0; j < 4; j++){ p[j][0] = q[j]->x; p[j][1] = q[j]->y; p[j][2] = q[j]->z; }
-            gx_fan((const int32_t (*)[3])p, 4, colour, 9, true);
-            p[1][0] = p[3][0]; p[1][1] = p[3][1]; p[1][2] = p[3][2];
-            p[2][0] = top.x; p[2][1] = top.y; p[2][2] = top.z;
+            int32_t p[5][3];
+            const int32_t* q[5] = {inner[k], ring[1][3 * k], ring[1][3 * k + 1], ring[1][3 * k + 2], ring[1][(3 * k + 3) % PANE_SIDES]};
+            for(int j = 0; j < 5; j++) memcpy(p[j], q[j], sizeof p[j]);
+            gx_fan((const int32_t (*)[3])p, 5, colour, 9, true);
+            memcpy(p[1], q[4], sizeof p[1]); memcpy(p[2], inner[(k + 1) & 7], sizeof p[2]);
+            gx_fan((const int32_t (*)[3])p, 3, colour, 9, true);
+            if(lid) continue;
+            p[1][0] = top.x; p[1][1] = top.y; p[1][2] = top.z;
+            memcpy(p[0], inner[(k + 1) & 7], sizeof p[0]); memcpy(p[2], inner[k], sizeof p[2]);
             gx_fan((const int32_t (*)[3])p, 3, colour, 9, true);
         }
     }
 }
 
-static bool bowser_hidden(const Actor* a){ return (a->state == BOWSER_ROLL && !bowser_boulder()) || a->state == BOWSER_GONE || (a->state == BOWSER_HURT && a->timer & 4); }
+static bool bowser_hidden(const Actor* a){ return (a->state == BOWSER_ROLL && !bowser_boulder()) || a->state == BOWSER_GONE; }
 
-// The shell he rolls in, the broken plates, his waves and his fire
+static void bowser_plates_figures(const CameraView* view){
+    if(!bowser_stage() || !hazard_near(g_bowser.middle, FX(9000))) return;
+    for(int i = 0; i < BOWSER_PLATES + BOWSER_LIDS; i++){
+        int lid = i - BOWSER_PLATES;
+        v3 at, up;
+        if(!bowser_plate_at(i, &at, &up)) continue;
+        if(!view_sphere_visible(view, at, FX(400)) || v3_dot14(v3_sub(g_game.camera.position, at), up) < 0) continue;
+        Figure* f = extra_figure(lid < 0 ? (g_bowser.broken[i] ? figure_lava_plate : figure_lens_plate) : bowser_lid_coin(lid) ? figure_coin_plate : figure_bit_plate, at, up, v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, 0, N14_ONE)));
+        if(f) extra_figure_show(f);
+    }
+}
+
+// The shell he rolls in, his waves and his fire; and the plates of the planet
 static void bowser_figures(const CameraView* view){
+    bowser_plates_figures(view);
     const Actor* a = bowser_here();
     if(!a || a->state < BOWSER_FALLS || a->state >= BOWSER_GONE) return;
     Figure* f;
@@ -594,31 +1050,33 @@ static void bowser_figures(const CameraView* view){
         if(f){ f->scale = V3(size, size, size); extra_figure_show(f); }
     } else if(a->state == BOWSER_ROLL){
         v3 side = v3_cross14(a->up, a->front);
-        f = extra_figure(figure_bowser_shell, bowser_chest(a, FX(235)), v3_rotate_axis14(a->up, side, g_bowser.turn), v3_rotate_axis14(a->front, side, g_bowser.turn));
+        f = extra_figure(figure_bowser_shell, a->position, v3_rotate_axis14(a->up, side, g_bowser.turn), v3_rotate_axis14(a->front, side, g_bowser.turn));
         if(f) extra_figure_show(f);
     }
-    for(int i = 0; i < BOWSER_PLATES; i++){
-        if(!g_bowser.broken[i]) continue;
-        v3 up = bowser_plate(i), at = v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND - FX(20)));
-        if(!view_sphere_visible(view, at, FX(400)) || v3_dot14(v3_sub(g_game.camera.position, at), up) < 0) continue;
-        f = extra_figure(figure_lava_plate, at, up, v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)));
-        if(f) extra_figure_show(f);
-    }
+    int waves = 0, flames = 0;                                 // many of them are made simpler, to leave room for all else
+    for(int i = 0; i < BOWSER_WAVES; i++) waves += g_bowser.wave[i].age != 0;
+    for(int i = 0; i < BOWSER_FLAMES; i++) flames += g_bowser.flame[i].left > 0;
     for(int i = 0; i < BOWSER_WAVES; i++){
         int age = g_bowser.wave[i].age;
         if(!age) continue;
-        fx angle = DEG(0.62f) * age;
+        fx angle = DEG(0.5f) * age;
         v3 up = g_bowser.wave[i].from;
-        f = extra_figure(figure_shock_wave, v3_add(g_bowser.middle, v3_scale14(up, fx_mul(BOWSER_GROUND, fx_cos(angle)))), up, v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)));
+        f = extra_figure(waves > 1 ? figure_shock_wave_low : figure_shock_wave, v3_add(g_bowser.middle, v3_scale14(up, fx_mul(BOWSER_GROUND, fx_cos(angle)))), up, v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)));
         if(!f) continue;
-        fx wide = fx_max(64 * fx_mul(FX(0.985f), fx_sin(angle)) >> 8, 1);
-        f->scale = V3(wide, wide, 96);
+        fx wide = fx_max(64 * fx_mul(BOWSER_GROUND, fx_sin(angle)) / 1290, 1);    // 1290: the model's own radius
+        f->scale = V3(wide, wide, 64 * 3 * fx_min(BOWSER_WAVE_TICKS - age + 1, 10) / 10);                      // it rises to three times the model's height, as in the original
         extra_figure_show(f);
+        if(age < BOWSER_BOLTS && age % 3){                      // lightning over the ground where he landed: another turn every three ticks
+            int size = 64 * (24 + fx_min(age, 24)) / 48;
+            v3 way = v3_rotate_axis14(v3_tangent14(V3(N14_ONE, 0, 0), up, V3(0, N14_ONE, 0)), up, DEG(47) * (age / 3 * 5 % 23) % DEG(360));
+            f = extra_figure(figure_shock_bolts, v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND + FX(12))), up, way);
+            if(f){ f->scale = V3(size, size, fx_max(size * size / 64, 1)); extra_figure_show(f); }
+        }
     }
     for(int i = 0; i < BOWSER_FLAMES; i++){
         if(g_bowser.flame[i].left <= 0) continue;
-        v3 at = v3_add(g_bowser.middle, v3_scale14(g_bowser.flame[i].up, BOWSER_GROUND + FX(60)));
-        if(!view_sphere_visible(view, at, FX(120)) || !(f = extra_figure(figure_bowser_flame, at, v3_rotate_axis14(g_bowser.flame[i].up, g_bowser.flame[i].way, DEG(47) * ((g_game.tick / 3 + 5 * i) % 90) % DEG(360)), g_bowser.flame[i].way))) continue;
+        v3 at = v3_add(g_bowser.middle, v3_scale14(g_bowser.flame[i].up, BOWSER_GROUND + bowser_flame_high(i)));
+        if(!view_sphere_visible(view, at, FX(120)) || !(f = extra_figure(flames > 5 ? figure_bowser_flame_low : figure_bowser_flame, at, v3_rotate_axis14(g_bowser.flame[i].up, g_bowser.flame[i].way, DEG(47) * ((g_game.tick / 3 + 5 * i) % 90) % DEG(360)), g_bowser.flame[i].way))) continue;
         int size = 72 + (g_game.tick + i & 4 ? 6 : 0);         // it turns and flickers
         f->scale = V3(size, size, size);
         extra_figure_show(f);

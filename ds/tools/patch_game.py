@@ -117,55 +117,6 @@ edit("ui/talk.c", ("80 - (int)(((int64_t)y * 193) / z)", "80 - (int)(((int64_t)y
 edit("game/galaxy_map.c", ("*sy = 80 - ((v3_dot14(d, u) * inv) >> 14);", "*sy = 80 - ((v3_dot14(d, u) * inv) >> 14) * 8 / 9;"))
 edit("game/scenario_select.c", ("ty = 80 * 16 - s->trans.y * 16000 / 5178;", "ty = 80 * 16 - s->trans.y * 16000 / 5178 * 8 / 9;"))
 
-# --- the title camera circles Mario: the observatory's own camera used to undo each turn -------------------------------
-edit("game/game.c",
-     ('''    game->camera.heading =
-        v3_rotate_axis14(game->camera.heading, game->camera.smooth_up, fx_mul(dt, FXC(0.25f)));
-    KeyState none = {0};
-    camera_update(dt, &none);
-''', '''    KeyState none = {0};
-    title_turn_undo(&game->camera);
-    camera_update(dt, &none);
-    s_title_turn += TITLE_SPEED;
-    if(s_title_turn > FX_PI) s_title_turn -= 2 * FX_PI;
-    title_turn_apply(&game->camera);
-'''),
-     ("static void title_camera(fx dt,", '''#ifndef TITLE_SPEED
-#define TITLE_SPEED 1                    // 1/256 radian a frame: once around in 27 seconds
-#endif
-static fx s_title_turn;
-static Camera s_title_unturned;          // the follow camera builds on its last position, so it gets that back
-static v3 s_title_left_at;
-
-static void title_turn_undo(Camera* c){
-    if(!s_title_turn) return;
-    if(v3_length_squared64(v3_sub(c->position, s_title_left_at))) s_title_turn = 0;       // moved by a level change
-    else *c = s_title_unturned;
-}
-
-static void title_turn_apply(Camera* c){
-    s_title_unturned = *c;
-    v3 up = g_game.player.up, centre = v3_add(g_game.player.figure.position, v3_scale14(up, C_BODY_HEIGHT));
-    v3 out = v3_rotate_axis14(v3_sub(c->position, centre), up, s_title_turn);
-    RayHit hit;
-    if(collision_ray(centre, v3_add(centre, out), &hit, COL_NO_CAMERA)) out = v3_scale14(v3_sub(hit.point, centre), R14(0.9f));
-    c->position = s_title_left_at = v3_add(centre, out);
-    c->target = v3_add(centre, v3_rotate_axis14(v3_sub(c->target, centre), up, s_title_turn));
-    c->front = v3_direction14(v3_rotate_axis14(c->front, up, s_title_turn), c->front);
-    c->up = v3_tangent14(up, c->front, c->up);
-    camera_update_angles(c);
-}
-
-static void title_camera(fx dt,'''),
-     ("    camera_manual_prepare(held, pressed, manual_allowed);\n", "    title_turn_undo(&game->camera);\n    camera_manual_prepare(held, pressed, manual_allowed);\n"),
-     ("    level_after_camera();\n    scenario_intro_camera();\n", '''    if(s_title_turn){                    // after the title: back behind Mario within a second
-        s_title_turn -= s_title_turn / 12 + (s_title_turn > 0 ? 1 : -1);
-        if(s_title_turn) title_turn_apply(&game->camera);
-    }
-    level_after_camera();
-    scenario_intro_camera();
-'''))
-
 # --- the stylus is the star pointer -----------------------------------------------------------------------------------
 edit("ui/pointer.c",
      ("(sy * 16384 / 193)", "(sy * 16384 / 172)"),
@@ -179,7 +130,10 @@ static bool pointer_by_stylus(void){ return g_ptr.touch; }
 static void pointer_let_go(void){ g_ptr.touch_spent = true; }
 static bool pointer_held(void)'''),
      ("    if(g_ptr.pull_pause) g_ptr.pull_pause--;", "    bool touch = can && g_stylus.down;\n    if(g_ptr.pull_pause) g_ptr.pull_pause--;"),
+     # nothing is picked without the stylus: a Pull Star takes hold when it is touched (the test options can bring the old aids back)
      ("bool pull = can && !rail_flight &&", "bool pull = can && !touch && !rail_flight &&"),
+     ("(capture || ((g_debug_options & DEBUG_PULL_ASSIST) &&\n                             (camera_pull_preview_allowed() || level_pull_preview())));",
+      "(g_debug_options & DEBUG_PULL_ASSIST) && (capture || camera_pull_preview_allowed() || level_pull_preview());"),
      ("|| manual || pull);", "|| manual || pull || touch);"),
      ("    g_ptr.raw_held = keys->held;\n    g_ptr.raw_pressed |= keys->pressed;\n", '''    g_ptr.touch = touch;
     if(touch){
@@ -204,6 +158,11 @@ edit("actors/objects/gcapture_target.c",
      ("if(pointer_pressed() && p->action != MA_DEATH && pointed == a)", "if(pointer_grabs() && p->action != MA_DEATH && pointed == a)"),
      ("if(pointer_pressed() && a->value >= 2){", "if(pointer_grabs() && a->value >= 2){"))
 edit("levels/astrodome/astrodome.c", ("if(pointed && pointer_pressed() &&", "if(pointed && pointer_grabs() &&"))
+edit("game/game.c", ("DEBUG_MAGNET | DEBUG_PULL_ASSIST | DEBUG_FLIGHT_POINTER | DEBUG_MUSIC", "DEBUG_MUSIC"))
+edit("actors/npcs/tico_fat.c", ("if(!pointer_active() || talk_active()) return;", "if(!pointer_active() || pointer_by_stylus() || talk_active()) return;"))   # what is touched stays where it is
+# as in the original, the cameras made for Pull Stars count while one holds Mario
+edit("world/camera_galaxy.c", ("if(p->action == MA_TALK && pointer_pull_camera_targets(&selected, &held)) return 3;",
+                               "if(p->action == MA_TALK && ((g_mario_held && gcapture_held_actor()) || pointer_pull_camera_targets(&selected, &held))) return 3;"))
 p = os.path.join(ROOT, "ui/talk.c"); s = open(p, encoding="utf-8").read()     # talking stays possible with the stylus down
 if s.count("pointer_active()") != 5: sys.exit("ui/talk.c: pointer_active() used %d times" % s.count("pointer_active()"))
 open(p, "w", encoding="utf-8", newline="\n").write(s.replace("pointer_active()", "(pointer_active() && !pointer_by_stylus())"))
@@ -263,8 +222,9 @@ edit("game/game.c",
         game->scene = SCENE_PLAY;
         audio_play_effect(SFX_MENU_SELECT, 4);
     }
-""", "    game->scene_timer++;\n    lower_title_tick(keys);\n"),
-     ("{.tick = title_tick, .camera = title_camera};", "{.tick = title_tick, .camera = title_camera, .draw_hud = lower_title_draw_hud, .release = lower_title_release};"),
+""", "    game->scene_timer++;\n"),
+     ("        if(!game_over) game->lives--;\n", "        progress_missed();\n        if(!game_over) game->lives--;\n"),
+     ("            game->scene = SCENE_TITLE;\n            game_load_stage(STAGE_OBSERVATORY, 0, 0);\n", "            game->scene = SCENE_TITLE;                      // ds_loop.c takes it from there\n"),
      ("static const GameScene pause_scene = {\n    .tick = debug_menu_tick,\n    .draw = debug_menu_draw,\n    .release = debug_menu_invalidate,\n", """static const GameScene pause_scene = {
 #ifdef TEST_MENU
     .tick = debug_menu_tick,
@@ -305,6 +265,47 @@ edit("game/state.c",
      ("{FXC(0.75f), true, 28000, 38, true, 16, 5000, FXC(80.0f), 8, 1600}", "{FXC(0.75f), true, 28000, 38, true, 16, 5200, FXC(82.0f), 8, 1600}"),
      ("{FXC(0.5f), true, 14000, 19, true, 10, 3200, FXC(50.0f), 6, 640}", "{FXC(0.5f), true, 14000, 19, true, 16, 5200, FXC(82.0f), 8, 1400}"))
 
+# Luigi hides in the sixth mission of the galaxies of the GBA version, but in the seventh of Battlerock
+edit("actors/npcs/luigi.c", ("    int s = g_game.stage_index;\n    return (g_game.scenario == 6 ||", "    int s = g_game.stage_index, own = s == STAGE_BATTLEROCK ? 7 : s == STAGE_GHOSTLY ? 1 : 6;\n    return (g_game.scenario == own ||"),
+     ("!game_star_collected(s, 6);", "!game_star_collected(s, own);"))
+edit("ui/hud.c", ("        hud_art(HUD_ART_MARIO, x,", "        hud_head();\n        hud_art(HUD_ART_MARIO, x,"), ("static void hud_init(void){", """#include "luigi_head_gen.h"
+static void hud_head(void){                                  // who is next to the lives
+    const HudArt* a = &hud_arts[HUD_ART_MARIO];
+    int first = a->bank * 16;
+    if((OBJ_PALETTE[first] == luigi_head_colours[0]) == g_luigi) return;
+    hud_copy_tiles((int)(a->data / 32), g_luigi ? (const uint8_t*)luigi_head_tiles : hud_tiles + a->data, a->tiles);
+    for(int i = 0; i < 16; i++) OBJ_PALETTE[first + i] = g_luigi ? luigi_head_colours[i] : ((const uint16_t*)hud_palette)[first + i];
+}
+
+static void hud_init(void){"""))
+
+edit("game/state.h", ("    SCENE_GALAXY_MAP,\n", "    SCENE_GALAXY_MAP,\n#ifdef TEST_MENU\n    SCENE_COMPARE,\n#endif\n"))
+edit("game/game_scene.c", ("static const GameScene* const game_scene_table[] = {\n", """#ifdef TEST_MENU
+static const GameScene compare_scene;                         // ui/figure_page.c
+#endif
+static const GameScene* const game_scene_table[] = {
+#ifdef TEST_MENU
+    [SCENE_COMPARE] = &compare_scene,
+#endif
+"""))
+edit("ui/debug_menu.c",
+     ('"Return to Observatory"};', '"Return to Observatory",\n#ifdef TEST_MENU\n                                         "Play as Mario or Luigi",\n                                         "Compare models",\n#endif\n};'),
+     ("    case 8: debug_start_level(STAGE_OBSERVATORY, 0); break;\n", """    case 8: debug_start_level(STAGE_OBSERVATORY, 0); break;
+#ifdef TEST_MENU
+    case 9:
+        g_luigi = !g_luigi;
+        debug_reload_level(g_game.stage_index, game_current_scenario());
+        break;
+    case 10: compare_open(); break;
+#endif
+"""),
+     ("static void debug_menu_choose(int direction){", "#ifdef TEST_MENU\nstatic void compare_open(void);\n#endif\nstatic void debug_menu_choose(int direction){"))
+
+# --- films: before the last galaxy, and after its star -----------------------------------------------------------------
+edit("game/game.c", ("    g_frame_had_load = true;\n    audio_clear_effect_queue();", "    films_before(index);\n    gx_player(g_luigi);\n    g_frame_had_load = true;\n    audio_clear_effect_queue();"))
+edit("game/star_get.c",
+     ("        game_load_stage(STAGE_OBSERVATORY, 1, 0);", "        if(game->stage_index != STAGE_GALAXYREACTOR || !films_ending()) game_load_stage(STAGE_OBSERVATORY, 1, 0);"))
+
 # --- black bars and the round wipe are hardware windows ---------------------------------------------------------------
 edit("game/star_get.c",
      ("    if(g_wipe.mode == WIPE_OFF) return;\n    int cx, cy;", "    if(g_wipe.mode == WIPE_OFF){\n        if(!scenario_intro_active()) screen_window(NULL, false);\n        return;\n    }\n    int cx, cy;"),
@@ -324,6 +325,13 @@ edit("cutscenes/scenario_intro.c",
 edit("ui/debug_menu.c",
      ("static void debug_menu_invalidate(void){", "static bool g_panel_changed;\nstatic void debug_menu_invalidate(void){"),
      ("    uint8_t page = framebuffer == (uint16_t*)0x06000000u ? 1 : framebuffer == (uint16_t*)0x0600a000u ? 2 : 0;", "    uint8_t page = 1;"),
+     ("    if(move){\n        m->selected", """    if((keys->pressed & (KEY_LEFT | KEY_RIGHT)) && m->page != DEBUG_PAGE_OPTIONS){         // the list of levels is long
+        m->selected = fx_clamp(m->selected + (keys->pressed & KEY_LEFT ? -8 : 8), 0, count - 1);
+        audio_play_effect(SFX_MENU_MOVE, 1);
+    }
+    if(move){
+        m->selected"""),
+     ("debug_menu_background + y * 240, 240 / 4", "debug_menu_background, 240 / 4"),               # plain, like the other panels
      ("    g_debug_menu_image.pages |= page;", "    g_debug_menu_image.pages |= page;\n    g_panel_changed = true;"))
 
 # --- special effects ----------------------------------------------------------------------------------------------------
@@ -599,7 +607,7 @@ edit("actors/objects/valves.c", ("    return &ffv_pose_dictionary[id];\n", """  
 edit("main.c",
      ('#include "assets_gen.h"\n', '#include "assets_gen.h"\n#include "galaxies_gen.h"\n'),
      ('#include "actors/objects/coin_block.h"\n', '#include "actors/objects/coin_block.h"\n#include "actors/objects/new_objects.h"\n'),
-     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "comets_gen.h"\n#include "movers_gen.h"\n#include "actors/objects/new_objects.c"\n#include "actors/objects/moving_parts.c"\n#include "actors/objects/hazards.c"\n#include "actors/objects/sling_pod.c"\n#include "actors/objects/gate_objects.c"\n#include "actors/objects/bowser.c"\n#include "actors/objects/bowserjr.c"\n#include "actors/objects/lava_reactor.c"\n#include "actors/objects/koopa.c"\n#include "actors/objects/megaleg.c"\n#include "rides_gen.h"\n#include "actors/objects/rides.c"\n'))
+     ('#include "actors/objects/coin_block.c"\n', '#include "actors/objects/coin_block.c"\n#include "comets_gen.h"\n#include "movers_gen.h"\n#include "actors/objects/fires.c"\n#include "actors/objects/new_objects.c"\n#include "actors/objects/moving_parts.c"\n#include "actors/objects/hazards.c"\n#include "actors/objects/sling_pod.c"\n#include "actors/objects/gate_objects.c"\n#include "actors/objects/bowser.c"\n#include "actors/objects/bowserjr.c"\n#include "actors/objects/lava_reactor.c"\n#include "actors/objects/koopa.c"\n#include "actors/objects/critters.c"\n#include "actors/objects/topmaniac.c"\n#include "actors/objects/finds.c"\n#include "actors/objects/megaleg.c"\n#include "rides_gen.h"\n#include "actors/objects/ocean_ring.c"\n#include "actors/objects/rides.c"\n#include "actors/objects/surf.c"\n'))
 edit("game/game.h",
      ("    uint8_t name_art;", "    uint16_t name_art;"), ("    uint8_t mission_arts[6];", "    uint16_t mission_arts[7];"), ("    uint8_t star_ids[6];", "    uint8_t star_ids[7];"), ("    uint8_t starts[6];", "    uint8_t starts[7];"), ("    uint8_t plate_art;", "    uint16_t plate_art;"),
      ("    GALAXY_COUNT\n", "    GALAXY_OF_GBA,\n    GALAXY_COUNT = GALAXY_OF_GBA + NEW_GALAXY_COUNT\n"))
@@ -607,9 +615,9 @@ edit("game/state.h", ("stars_collected[8]", "stars_collected[48]"))
 edit("game/game.c", ("};\n_Static_assert(sizeof(g_game.stars_collected)", "    NEW_GALAXIES\n};\n_Static_assert(sizeof(g_game.stars_collected)"))
 edit("game/scenario_select.h", ("mission_kinds[GALAXY_COUNT][6]", "mission_kinds[GALAXY_COUNT][7]"))
 edit("world/camera.c", ("static void camera_update(fx dt, const KeyState* keys){\n    if(mario_launcher_camera(dt, keys)){",
-     "static bool ride_camera(void);         // rides.c\nstatic void camera_update(fx dt, const KeyState* keys){\n    if(mario_launcher_camera(dt, keys) || ride_camera()){"))
-edit("world/movers.h", ("    bool placed;\n", "    bool placed;\n    uint16_t attribute;           // COL_ values of all its triangles\n    const int16_t (*facing)[3];   // where they face, if that is known\n"))
-edit("world/movers.c", ("        c->attr = 0;\n", "        c->attr = m->attribute;\n"),
+     "static bool surf_camera(void);\nstatic void camera_update(fx dt, const KeyState* keys){\n    if(mario_launcher_camera(dt, keys) || surf_camera()){"))
+edit("world/movers.h", ("    bool placed;\n", "    bool placed;\n    uint16_t attribute;           // COL_ values of all its triangles\n    const int16_t (*facing)[4];   // where they face, if that is known, and what COL_ values each has beside those of all\n"))
+edit("world/movers.c", ("        c->attr = 0;\n", "        c->attr = m->attribute | (m->facing ? m->facing[t][3] : 0);\n"),
      ("        } else {\n            v3 e1 = v3_sub(w[1], w[0])", """        } else if(m->facing){
             const int16_t* l = m->facing[t];
             n = v3_add(v3_add(v3_scale14(f->x, l[0]), v3_scale14(f->y, l[1])), v3_scale14(f->z, l[2]));
@@ -638,10 +646,14 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
     [OBJ_CAPSULECAGE] = {figure_crystalcagel, 64, 0, 0, 0, .flags = KIND_OWN_SCALE, .init = cage_init, .think = cage_think},
     [OBJ_HEAVENSDOORINSIDECAGE] = {figure_crystalcagel, 64, 0, 0, 0, .flags = KIND_OWN_SCALE, .init = cage_init, .think = cage_think},
     [OBJ_KURIBOGROUP] = {figure_runaway, 64, 0, 0, 0, .init = enemy_group_init, .think = enemy_group_think, .hidden = never_shown},
-    [OBJ_BALLWAY] = {figure_rollglobe, 64, 0, 0, 0, .hidden = globe_hidden},
-    [OBJ_SKIMMER] = {figure_skimmer, 64, 0, 0, 0, .init = ride_init, .think = skimmer_think},
-    [OBJ_ROLLGLOBE] = {figure_rollglobe, 64, 0, 0, 0, .init = ride_init, .think = globe_think, .hidden = globe_hidden},
-    [OBJ_DRIFTPEARL] = {figure_driftpearl, 64, 0, 0, 0, .init = pearl_init, .think = pearl_think, .hidden = globe_hidden},
+    [OBJ_BALLWAY] = {figure_starball, 64, 0, 0, 0, .hidden = globe_hidden},
+    [OBJ_BOOMUSHROOM] = {figure_powerup_boo, 64, FX(80), FX(60), 0, .init = powerflower_init, .think = powerflower_think},
+    [OBJ_SPRINGMUSHROOM] = {figure_powerup_spring, 64, FX(80), FX(60), 0, .init = powerflower_init, .think = powerflower_think},
+    [OBJ_GLARINGLIGHT] = {figure_powerup_boo, 64, 0, 0, 0, .hidden = never_shown},
+    [OBJ_SURFRAY] = {figure_surfray, 64, 0, 0, 0, .init = ride_init, .think = surfray_think},
+    [OBJ_PENGUINCOACH] = {figure_penguincoach, 64, 0, 0, 0, .init = coach_init, .think = coach_think},
+    [OBJ_ROLLGLOBE] = {figure_starball, 64, 0, 0, 0, .init = ride_init, .think = globe_think, .hidden = globe_hidden},
+    [OBJ_DRIFTPEARL] = {figure_starball, 64, 0, 0, 0, .flags = KIND_OWN_SCALE, .init = pearl_init, .think = pearl_think, .hidden = globe_hidden},
     [OBJ_BOWSER] = {figure_bowser, 64, 0, 0, 0, .init = bowser_init, .think = bowser_think, .hidden = bowser_hidden},
     [OBJ_BOWSERJR] = {figure_bowserjr, 64, 0, 0, 0, .init = bowserjr_init, .think = bowserjr_think, .hidden = bowserjr_hidden},
     [OBJ_MEGALEG] = {figure_cannon_shell, 64, 0, 0, 0, .init = megaleg_init, .think = megaleg_think, .hidden = never_shown},
@@ -649,6 +661,48 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
                         .pointer_radius = lavabubble_pointer_radius, .pointer_target = lavabubble_pointer_target},
     [OBJ_LAVAARCH] = {figure_lavaarch, 64, 0, 0, 0, .flags = KIND_NO_POINTER, .init = lavaarch_init, .think = lavaarch_think, .hidden = never_shown},
     [OBJ_KOOPA] = {figure_koopa, 64, FX(65), FX(65), 0, .init = koopa_init, .think = koopa_think, .hidden = koopa_hidden, .flags = KIND_ENEMY},
+    [OBJ_KARON] = {figure_karon, 64, FX(90), FX(90), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_KANINA] = {figure_kanina, 64, FX(90), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_KANINARED] = {figure_kaninared, 64, FX(90), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_JUMPSPIDER] = {figure_jumpspider, 64, FX(80), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_MECHAKOOPA] = {figure_mechakoopa, 64, FX(85), FX(80), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_TOPSPIKE] = {figure_topspike, 64, FX(90), FX(70), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_TOPSPRING] = {figure_topspring, 64, FX(90), FX(70), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_FLAMEKIN] = {figure_flamekin, 64, FX(70), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_FROSTKIN] = {figure_frostkin, 64, FX(70), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_SAMBOHEAD] = {figure_sambohead, 64, FX(65), FX(60), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_SLEEPCAT] = {figure_sleepcat, 64, FX(125), FX(110), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_URCHIN] = {figure_urchin, 64, FX(110), FX(100), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_WRENCHMOLE] = {figure_wrenchmole, 64, FX(90), FX(70), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_JELLYFISH] = {figure_jellyfish, 64, FX(90), FX(0), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_JELLYSPARK] = {figure_jellyspark, 64, FX(110), FX(0), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_WATERBOO] = {figure_waterboo, 64, FX(80), FX(0), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_PUFFER] = {figure_puffer, 64, FX(90), FX(0), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_BOO] = {figure_boo, 64, FX(80), FX(40), 0, .init = critter_init, .think = critter_think, .star_piece = critter_star_hit, .hidden = critter_hidden, .flags = KIND_ENEMY},
+    [OBJ_TOPMANIAC] = {figure_topmaniac, 64, FX(170), FX(110), 0, .init = topmaniac_init, .think = topmaniac_think, .hidden = topmaniac_hidden, .flags = KIND_ALWAYS_NEAR | KIND_ENEMY},
+    [OBJ_BOMBHEI] = {figure_bombhei, 64, FX(55), FX(50), 0, .init = bomb_init, .think = bomb_think, .flags = KIND_ENEMY},
+    [OBJ_BOMBLAUNCHER] = {figure_bomblauncher, 64, FX(100), FX(0), 0, .init = meeting_init, .think = bomb_launcher_think},
+    [OBJ_BOMBSPOT] = {figure_bomblauncher, 64, FX(100), FX(0), 0, .init = meeting_init, .think = bomb_launcher_think, .hidden = never_shown},
+    [OBJ_TRASH] = {figure_trash, 64, FX(150), FX(80), 0, .init = meeting_init, .think = trash_think},
+    [OBJ_SWIMSHELL] = {figure_swimshell, 64, FX(60), FX(0), 0, .init = swim_shell_init, .think = swim_shell_think, .hidden = swim_shell_hidden},
+    [OBJ_GOLDSHELL] = {figure_goldshell, 64, FX(60), FX(0), 0, .init = swim_shell_init, .think = swim_shell_think, .hidden = swim_shell_hidden},
+    [OBJ_CHEST] = {figure_chest, 64, FX(130), FX(60), 0, .init = chest_init, .think = chest_think},
+    [OBJ_CRACKEDCHEST] = {figure_crackedchest, 64, FX(130), FX(60), 0, .init = chest_init, .think = chest_think},
+    [OBJ_GOLDCHEST] = {figure_goldchest, 64, FX(130), FX(60), 0, .init = chest_init, .think = chest_think},
+    [OBJ_BREAKCAGE] = {figure_breakcage, 64, FX(300), FX(0), 0, .init = breakcage_init, .think = breakcage_think},
+    [OBJ_TURNCAGE] = {figure_breakcage, 64, FX(300), FX(0), 0, .init = breakcage_init, .think = breakcage_think, .hidden = breakcage_hidden},
+    [OBJ_STRAYTICO] = {figure_lostluma, 64, FX(80), FX(0), 0, .init = straytico_init, .think = straytico_think},
+    [OBJ_COLLECTTICO] = {figure_lostluma, 64, FX(0), FX(0), 0, .init = meeting_init, .think = collecttico_think, .hidden = never_shown},
+    [OBJ_BITMOTHER] = {figure_bitmother, 64, FX(80), FX(0), 0, .init = bitmother_init, .think = bitmother_think, .hidden = bitmother_hidden},
+    [OBJ_BITRING] = {figure_bitmother, 64, FX(0), FX(0), 0, .init = meeting_init, .think = bitring_think, .hidden = never_shown},
+    [OBJ_LANDSWITCHUP] = {figure_landswitchup, 64, FX(150), FX(60), 0, .init = landswitch_init, .think = landswitch_think, .flags = KIND_ALWAYS_NEAR},
+    [OBJ_LANDSWITCHDOWN] = {figure_landswitchdown, 64, FX(150), FX(60), 0, .init = landswitch_init, .think = landswitch_think, .flags = KIND_ALWAYS_NEAR},
+    [OBJ_TIMEDSWITCH] = {figure_timedswitch, 64, FX(150), FX(60), 0, .init = landswitch_init, .think = landswitch_think, .flags = KIND_ALWAYS_NEAR},
+    [OBJ_BIGFAN] = {figure_bigfan, 64, 0, 0, 0, .init = bigfan_init, .think = bigfan_think, .flags = KIND_ALWAYS_NEAR | KIND_OWN_SCALE},
+    [OBJ_BIGFANNOLEG] = {figure_bigfannoleg, 64, 0, 0, 0, .init = bigfan_init, .think = bigfan_think, .flags = KIND_ALWAYS_NEAR | KIND_OWN_SCALE},
+    [OBJ_RAINCLOUD] = {figure_raincloud, 64, FX(240), FX(40), 0, .init = raincloud_init, .think = raincloud_think, .flags = KIND_ALWAYS_NEAR},
+    [OBJ_SPINLEVER] = {figure_spinlever, 64, FX(60), FX(60), 0, .init = lever_init, .think = lever_think},
+    [OBJ_GOOMBAHUNT] = {figure_runaway, 64, FX(0), FX(0), 0, .init = meeting_init, .think = goombahunt_think, .hidden = never_shown},
     [OBJ_KURIBOCHIEF] = {figure_runaway, 64, 0, 0, 0, .init = enemy_group_init, .think = enemy_group_think, .hidden = never_shown},
     [OBJ_SPACECOCOON] = {figure_sling_pod, 64, 0, 0, 0, .init = sling_pod_init, .think = sling_pod_think},
     [OBJ_SPACEMINE] = {figure_space_mine, 64, 0, 0, 0, .init = space_mine_init, .think = space_mine_think},
@@ -657,16 +711,35 @@ edit("actors/actor_kinds.c", ("static const ActorKind actor_kinds[OBJ_TYPE_COUNT
     [OBJ_LAVAGEYSER] = {figure_lava_geyser, 64, 0, 0, 0, .flags = KIND_OWN_SCALE, .init = geyser_init, .think = geyser_think, .hidden = geyser_hidden},
     [OBJ_FIREPRESSURERADIATE] = {figure_fire_nozzle, 64, 0, 0, 0, .init = nozzle_init, .think = nozzle_think},
     [OBJ_NOTEFAIRY] = {figure_note_red, 64, 0, 0, 0, .init = note_fairy_init, .think = note_fairy_think, .hidden = note_fairy_hidden},
-    [OBJ_BLACKHOLE] = {figure_blackhole, 64, 0, 0, 1, .flags = KIND_OWN_SCALE | KIND_NO_POINTER | KIND_EXTENT_IN_RANGE,
+    [OBJ_BLACKHOLE] = {figure_blackhole, 64, 0, 0, 1, .hidden = never_shown, .flags = KIND_OWN_SCALE | KIND_NO_POINTER | KIND_EXTENT_IN_RANGE,
                        .init = black_hole_init, .think = black_hole_think, .draw_extent = black_hole_extent},
     [OBJ_JUMPBEAMER] = {figure_beam_robot, 64, 0, 0, 0, .flags = KIND_ENEMY, .init = beam_robot_init, .think = beam_robot_think, .hidden = beam_robot_hidden},
     [OBJ_ELECTRICRAILMOVING] = {figure_sparks, 64, 0, 0, 0, .init = sparks_init, .think = sparks_think, .hidden = sparks_hidden},
     [OBJ_TIMERCOINBLOCK] = {figure_coinblock, 64, FX(0), FX(0), 0, .init = timer_coin_block_init, .think = timer_coin_block_think},
 """))
 edit("actors/actors.c",
-     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_RUNAWAYRABBIT] = UNCLIPPED_ALWAYS,\n    [OBJ_RUNAWAYCOUNTER] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOGROUP] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOCHIEF] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSER] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSERJR] = UNCLIPPED_ALWAYS,\n    [OBJ_LAVAARCH] = UNCLIPPED_ALWAYS,\n    [OBJ_MEGALEG] = UNCLIPPED_ALWAYS,\n    [OBJ_SKIMMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ROLLGLOBE] = UNCLIPPED_ALWAYS,\n    [OBJ_DRIFTPEARL] = UNCLIPPED_ALWAYS,\n    [OBJ_SPACECOCOON] = UNCLIPPED_ALWAYS,\n    [OBJ_METEORSTRIKE] = UNCLIPPED_ALWAYS,\n    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_JUMPBEAMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ELECTRICRAILMOVING] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
+     ("    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,", "    [OBJ_TOPMANIAC] = UNCLIPPED_ALWAYS,\n    [OBJ_COLLECTTICO] = UNCLIPPED_ALWAYS,\n    [OBJ_BITRING] = UNCLIPPED_ALWAYS,\n    [OBJ_GOOMBAHUNT] = UNCLIPPED_ALWAYS,\n    [OBJ_BITMOTHER] = UNCLIPPED_ALWAYS,\n    [OBJ_SWIMSHELL] = UNCLIPPED_ALWAYS,\n    [OBJ_GOLDSHELL] = UNCLIPPED_ALWAYS,\n    [OBJ_RUNAWAYRABBIT] = UNCLIPPED_ALWAYS,\n    [OBJ_RUNAWAYCOUNTER] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOGROUP] = UNCLIPPED_ALWAYS,\n    [OBJ_KURIBOCHIEF] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSER] = UNCLIPPED_ALWAYS,\n    [OBJ_BOWSERJR] = UNCLIPPED_ALWAYS,\n    [OBJ_LAVAARCH] = UNCLIPPED_ALWAYS,\n    [OBJ_MEGALEG] = UNCLIPPED_ALWAYS,\n    [OBJ_SURFRAY] = UNCLIPPED_ALWAYS,\n    [OBJ_ROLLGLOBE] = UNCLIPPED_ALWAYS,\n    [OBJ_DRIFTPEARL] = UNCLIPPED_ALWAYS,\n    [OBJ_SPACECOCOON] = UNCLIPPED_ALWAYS,\n    [OBJ_METEORSTRIKE] = UNCLIPPED_ALWAYS,\n    [OBJ_NOTEFAIRY] = UNCLIPPED_ALWAYS,\n    [OBJ_JUMPBEAMER] = UNCLIPPED_ALWAYS,\n    [OBJ_ELECTRICRAILMOVING] = UNCLIPPED_ALWAYS,\n    [OBJ_BLACKHOLE] = UNCLIPPED_ALWAYS,\n    [OBJ_HOMINGKILLER] = UNCLIPPED_ALWAYS,"),
      ("mario_link_reset, fluff_reset,\n", "mario_link_reset, fluff_reset, new_objects_reset,\n"),
      ("    plant_extra_figures();\n}", "    plant_extra_figures();\n    new_objects_figures(view);\n}"))
+# surfing (surf.c, ocean_ring.c): Mario's figure in poses of another one, water that is not in the game's list, the closing circle
+edit("player/mario.c", ("static bool g_mario_held;\n", "static bool g_mario_held;\nstatic const FigureHeader* g_mario_clips;                    // animations that his own figure does not have\n"),
+     ("    g_mario_held = false;\n    mario_take_off(", "    g_mario_held = false;\n    g_mario_clips = NULL;\n    mario_take_off("), ("    g_mario_held = false;\n    g_mario_star_power = 0;", "    g_mario_held = false;\n    g_mario_clips = NULL;\n    g_mario_star_power = 0;"))
+edit("player/animation.c", ("    const FigureHeader* f = g_game.player.figure.model;\n    const AnimClip* c = &figure_clips(f)[clip];", "    const FigureHeader* f = g_mario_clips && g_game.player.action == MA_TALK ? g_mario_clips : g_game.player.figure.model;\n    const AnimClip* c = &figure_clips(f)[clip];"),
+     ("                            int* t){\n", "                            int* t){\n    if(g_mario_clips && g_game.player.action == MA_TALK) f = g_mario_clips;\n    else if(g_luigi) luigi_clip(&f, &clip);\n"),
+     ("static void mario_clip_keys(", """// Luigi's own animations, with as many poses as those of Mario that they stand for (Petari: luigiAnimeSwapTable)
+static void luigi_clip(const FigureHeader** f, int* clip){
+    static const uint8_t own[][2] = {{ANIM_MARIO_RUN, ANIM_LUIGIMOVES_RUN}, {ANIM_MARIO_JUMP, ANIM_LUIGIMOVES_JUMP}, {ANIM_MARIO_JUMPROLL, ANIM_LUIGIMOVES_JUMPROLL},
+        {ANIM_MARIO_JUMPBACK, ANIM_LUIGIMOVES_JUMPBACK}, {ANIM_MARIO_RUNEND, ANIM_LUIGIMOVES_RUNEND}, {ANIM_MARIO_SPIN, ANIM_LUIGIMOVES_SPIN},
+        {ANIM_MARIO_SPINGROUND, ANIM_LUIGIMOVES_SPINGROUND}, {ANIM_MARIO_SPACEFLYSHORT, ANIM_LUIGIMOVES_SPACEFLYSHORT}, {ANIM_MARIO_WAIT, ANIM_LUIGIMOVES_WAIT}};
+    if(*f != (const FigureHeader*)figure_mario) return;
+    for(unsigned i = 0; i < sizeof own / sizeof *own; i++)
+        if(own[i][0] == *clip){ *f = (const FigureHeader*)figure_luigimoves; *clip = own[i][1]; return; }
+}
+
+static void mario_clip_keys("""))
+edit("world/water.c", ("static bool water_query_raw(v3 position, v3 gravity_up, WaterSample* sample, const WaterVolume** volume){\n", "static bool ocean_ring_water(v3 p, WaterSample* sample);\nstatic bool water_query_raw(v3 position, v3 gravity_up, WaterSample* sample, const WaterVolume** volume){\n    if(ocean_ring_water(position, sample)) return true;\n"))
+edit("game/star_get.c", ("static void star_get_wipe_tick(void){", "static void surf_wipe(bool closing, int ticks){ wipe_start(closing ? WIPE_CLOSING : WIPE_OPENING, ticks); }\nstatic bool surf_wipe_shut(void){ return g_wipe.mode == WIPE_CLOSED; }\nstatic void star_get_wipe_tick(void){"))
+
 # more objects at once, and more of them drawn where galaxies.json asks for it ("figures")
 edit("actors/actors.h", ("#define MAX_ACTORS 96", "#define MAX_ACTORS 128"))
 edit("game/state.h", ("#define MAX_FIGURES 40", "#define MAX_FIGURES 72"), ("#define VIEW_MAX_ACTORS   24", "#define VIEW_MAX_ACTORS   48"))
@@ -716,7 +789,9 @@ static void railmove_think(Actor* a){
 edit("actors/actor_kinds.c", (".spawned = tico_spawned, .think = talk_actor_think,", ".spawned = tico_spawned, .think = helper_think,"))
 edit("actors/actor_kinds.c", ("[OBJ_POLE] = {figure_pole, 64, FX(0), FX(0), 0}", "[OBJ_POLE] = {figure_pole, 64, FX(0), FX(0), 0, .flags = KIND_OWN_SCALE | KIND_EXTENT_IN_RANGE, .init = pole_init, .think = pole_think, .draw_extent = pole_extent}"))
 edit("actors/objects/flip_panel.c", ("a->zone == b->zone && a->args[6] >= 0 &&", "a->zone == b->zone && (a->args[6] >= 0 || g_game.stage_index >= STAGE_GATEWAY) &&"), ("            switch_set(actor_switch_key(a, SWITCH_A), true);\n            a->active = 0;", "            switch_set(actor_switch_key(a, SWITCH_A), true);\n            if(g_game.stage_index >= STAGE_HURRYSCURRY) puzzle_star_come(a);\n            a->active = 0;"))
-edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_RUNAWAYRABBIT:\n    case OBJ_RUNAWAYCOUNTER:\n    case OBJ_KURIBOGROUP:\n    case OBJ_KURIBOCHIEF:\n    case OBJ_BOWSER:\n    case OBJ_BOWSERJR:\n    case OBJ_LAVAARCH:\n    case OBJ_MEGALEG:\n    case OBJ_SKIMMER:\n    case OBJ_ROLLGLOBE:\n    case OBJ_DRIFTPEARL:\n    case OBJ_SPACECOCOON:\n    case OBJ_METEORSTRIKE:\n    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
+# fans that a switch starts stand there before, and stand still
+edit("actors/stream.c", ("if(appear >= 0 && !switch_on(appear) && !valve_demo_object(o)) continue;", "if(appear >= 0 && !switch_on(appear) && !valve_demo_object(o) && o->type != OBJ_BIGFAN && o->type != OBJ_BIGFANNOLEG) continue;"))
+edit("actors/stream.c", ("    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n", "    case OBJ_RUNAWAYRABBIT:\n    case OBJ_RUNAWAYCOUNTER:\n    case OBJ_KURIBOGROUP:\n    case OBJ_KURIBOCHIEF:\n    case OBJ_BOWSER:\n    case OBJ_BOWSERJR:\n    case OBJ_LAVAARCH:\n    case OBJ_MEGALEG:\n    case OBJ_SURFRAY:\n    case OBJ_ROLLGLOBE:\n    case OBJ_DRIFTPEARL:\n    case OBJ_SPACECOCOON:\n    case OBJ_METEORSTRIKE:\n    case OBJ_NOTEFAIRY:\n    case OBJ_JUMPBEAMER:\n    case OBJ_ELECTRICRAILMOVING:\n    case OBJ_BLACKHOLE:\n    case OBJ_TIMERCOINBLOCK:\n    case OBJ_LAUNCHSTAR:\n    case OBJ_SLINGSTAR:\n    case OBJ_POWERSTAR:\n"))
 
 # --- platforms with many triangles: only those near the place in question go into the list, which holds 128 -------------------
 edit("world/collision.c", ("        for(int t = 0; t < d->count && count < COL_MAX_CANDIDATES; t++)\n            out->index[count++] = (uint16_t)(COL_DYN_BASE + d->first + t);",
@@ -810,4 +885,93 @@ edit("actors/bosses/otaking.c",
 edit("actors/stream.c", ("stream_decor(o->type) ? STREAM_SPAWN_ITEMS : STREAM_SPAWN)))", "stream_decor(o->type) ? STREAM_SPAWN_ITEMS : o->type == OBJ_POWERSTAR ? STREAM_KEEP - FX(100) : STREAM_SPAWN)))"))
 # and it has to fly in however far Mario stands from it: he is held until it has arrived
 edit("actors/actors.c", ("    return penguin_unclipped(a) || a->type == OBJ_ICESTEP ||", "    return penguin_unclipped(a) || star_appear_busy(a) || a->type == OBJ_ICESTEP ||"))
+edit("actors/actor_kinds.c", ("[OBJ_WARPPOD] = {figure_warppod, 64,", "[OBJ_WARPPOD] = {figure_launch_pad, 64,"))      # the GBA's has its pictures mixed up
+edit_all("actors/objects/warppod.c", ("ANIM_WARPPOD_(ACTIVE|WAIT)", r"ANIM_LAUNCH_PAD_\1"))
 edit("actors/actor_kinds.c", ("    [OBJ_FIREBALL] = {figure_fireball, 64,", "    [OBJ_FIREBALL] = {figure_fireball_hot, 64,"))      # the GBA's picture of it is a black stone: only one layer of its material
+
+# --- the music of every level, its areas (audio/level_music.c) ----------------------------------------------------------
+edit("game/game.c",
+     ("static int game_stage_music(void){\n", '#include "music_areas_gen.h"\n#include "../audio/level_music.c"\nstatic int game_stage_music(void){\n    int track = level_music(g_game.stage_index, g_game.scenario_loaded);\n    if(track >= 0) return track;\n'),
+     ("    g_frame_had_load = true;\n    audio_clear_effect_queue();", "    g_frame_had_load = true;\n    audio_level_begins();"),
+     ("    game_scene(game->scene)->tick(keys);", "    game_scene(game->scene)->tick(keys);\n    level_music_areas();"))
+
+# --- smooth animation for everybody: the poses of a clip lie several ticks apart, and only Mario's were blended -------------------
+# figure_play (world/model.c) notes the pose that comes next and how far it is; draw_figure mixes them. A new clip fades in.
+edit("world/model.h", ("    struct Figure* next;\n} Figure;", "    struct Figure* next;\n    const void *clip_pose, *clip_to, *fade_from;      // valid while pose == clip_pose\n    const FigureHeader* clip_model;\n    uint32_t clip_tick;\n    int16_t clip, clip_part; uint8_t fade;\n} Figure;"))
+import re as _re
+for name in ("actors/actors.c", "actors/enemies/fireball.c", "actors/objects/surf.c", "actors/platforms/plant.c", "actors/objects/crystal_cage_small.c", "levels/honeyhive/cosmic_race.c"):
+    path = os.path.join(ROOT, name); text = open(path, encoding="utf-8").read()
+    text, count = _re.subn(r"(\b[\w.>\[\]-]+?)(->|\.)pose = figure_clip_pose\((.*)\);", lambda m: "figure_play(%s%s, %s);" % ("" if m[2] == "->" else "&", m[1], m[3]), text)
+    if not count: sys.exit("no clip poses in " + name)
+    open(path, "w", encoding="utf-8", newline="\n").write(text)
+edit("player/animation.c", ("static const void* figure_clip_pose(const FigureHeader* f, int clip, fx frame){", """static void figure_play(Figure* figure, const FigureHeader* f, int clip, fx frame){
+    const AnimClip* c = &figure_clips(f)[clip];
+    int each = c->ticks_per_key, at = frame >> 8, key = at / each, next;
+    int part = ((frame - ((key * each) << 8)) / each);
+    if(c->loop){ key %= c->key_count; next = (key + 1) % c->key_count; }
+    else { if(key >= c->key_count){ key = c->key_count - 1; part = 0; } next = key + 1 < c->key_count ? key + 1 : key; }
+    if(figure->clip_model != f){ figure->fade = 0; }
+    else if(figure->clip != clip){ figure->fade_from = figure->clip_part > 128 ? figure->clip_to : figure->clip_pose; figure->fade = 7; }
+    else if(figure->fade && figure->clip_tick != g_game.tick){ uint32_t passed = g_game.tick - figure->clip_tick; figure->fade = (uint8_t)(passed < figure->fade ? figure->fade - passed : 0); }
+    figure->clip_model = f; figure->clip = (int16_t)clip; figure->clip_part = (int16_t)part; figure->clip_tick = g_game.tick;
+    figure->pose = figure->clip_pose = model_keyframe(f, c->first_key + key);
+    figure->clip_to = next == key ? figure->pose : model_keyframe(f, c->first_key + next);
+}
+
+static const void* figure_clip_pose(const FigureHeader* f, int clip, fx frame){"""))
+edit("player/animation.h", ("static const void* figure_clip_pose(", "static void figure_play(Figure* figure, const FigureHeader* f, int clip, fx frame);\nstatic const void* figure_clip_pose("))
+# the star at the end of a ball ride is hidden until the ball bursts
+edit("actors/collectibles/power_star.c", ("    if(o->flags & 1 && !power_star_revealed(a->stage_index)) a->active = 0;", "    if((o->flags & 1 || ball_star() == a->stage_index) && !power_star_revealed(a->stage_index)) a->active = 0;"))
+
+# --- Boo Mario and Spring Mario (player/powers/morph.c): powers 4 and 5, out of the same items as the flowers ---------------------
+edit("main.c", ('#include "player/powers/power.c"\n', '#include "player/powers/power.c"\n#include "player/powers/morph.c"\n'))
+edit("player/powers/power.h", ("static int mario_power_mode(void);", """static int mario_power_mode(void);
+static bool morphed(void);
+static void morph_begin(int mode);
+static void morph_over(void);
+static void morph_tick(void);
+static bool morph_move(const KeyState* keys, v3* displacement);
+static bool morph_landing(void);
+static bool boo_passes(const CollisionTriangle* t);
+static Figure* morph_figure(void);"""))
+edit("player/powers/power.c",
+     ("    if(mode == 3 && g_game.player.action == MA_SKATE){", "    if(mode >= 4) morph_over();\n    if(mode == 3 && g_game.player.action == MA_SKATE){"),
+     ("    audio_play_sub_music(mario_power_music(mode), BGM_LEAD_IN_REFRESHES);\n", "    audio_play_sub_music(mario_power_music(mode), BGM_LEAD_IN_REFRESHES);\n    if(mode >= 4){ g_power.ticks = 0; morph_begin(mode); }\n"),
+     ("static void mario_power_tick(void){\n", "static void mario_power_tick(void){\n    morph_tick();\n"))
+edit("player/powers/bee.c", ("    g_bee = (BeeState){0};\n    g_bee.on = true;", "    if(morphed()) mario_power_end();\n    g_bee = (BeeState){0};\n    g_bee.on = true;"))
+edit("actors/collectibles/power_flower.c", ("mario_power_start(a->type == OBJ_FIREFLOWER ? 2 : 3, a->stage_index);", "mario_power_start(a->type == OBJ_FIREFLOWER ? 2 : a->type == OBJ_BOOMUSHROOM ? 4 : a->type == OBJ_SPRINGMUSHROOM ? 5 : 3, a->stage_index);"))
+edit("player/hang.c", ("!p->on_wall || bee_active() ||", "!p->on_wall || bee_active() || morphed() ||"))
+edit_all("player/skate.c", ("!mario_ice_floor\\(\\) \\|\\| bee_active\\(\\)", "!mario_ice_floor() || bee_active() || morphed()"))
+edit("player/mario.c",
+     ("    if(mario_freeze_blocks_damage()) return;\n", "    if(mario_freeze_blocks_damage() || mario_power_mode() == 4) return;      // nothing gets hold of a ghost\n"),
+     ("    if(flight_land()) return;\n", "    if(flight_land()) return;\n    if(morph_landing()) return;\n"),
+     ("            const CollisionTriangle* tri = col_tri(sc.tri);\n", "            const CollisionTriangle* tri = col_tri(sc.tri);\n            if(boo_passes(tri)) continue;\n"),
+     ("    if(!m->jumping){\n        switch(p->action){", "    if(morph_move(keys, &displacement)){\n    } else if(!m->jumping){\n        switch(p->action){"))
+edit("game/game.c", ("    if(!game->player.figure.hidden) game->figures[game->figure_count++] = &game->player.figure;", "    Figure* other = morph_figure();\n    if(!game->player.figure.hidden) game->figures[game->figure_count++] = other ? other : &game->player.figure;"))
+
+# a fall through space where no gravity takes hold ends in every galaxy, not only where a fatal area lies below
+edit("player/mario.c", ("    if((m->void_ticks > 150 && !g_game.stage.header->galaxy) ||",
+     "    if((m->void_ticks > (g_game.stage.header->galaxy ? 300 : 150) && (!g_game.stage.header->galaxy || (m->jumping && p->action != MA_STAR_LAUNCH && !g_mario_held))) ||"))
+
+# quicksand (sink.h)
+edit("player/mario.c",
+     ("        p->ground_code = col_tri(hit.tri)->floor_code;\n        if(hit.attr & COL_DEATH){", "        p->ground_code = col_tri(hit.tri)->floor_code;\n        if(hit.attr & COL_DEATH && !sink_in(&hit)){"),
+     ("    bool a_pressed = keys->pressed & KEY_A, b_pressed", "    bool a_pressed = (keys->pressed & KEY_A) && !sink_holds(keys->pressed & KEY_A), b_pressed"),
+     ("static bool g_mario_held;\n", "static bool g_mario_held;\n#include \"player/sink.h\"\n"))
+edit("game/game.c", ("    figure_update_transform(&game->player.figure);",
+     "    v3 above = game->player.figure.position;                 // as deep in the sand as he is\n    if(sink_depth()) game->player.figure.position = v3_sub(above, v3_scale14(game->player.up, SINK_DEEP * sink_depth() / SINK_GONE));\n"
+     "    figure_update_transform(&game->player.figure);\n    game->player.figure.position = above;"))
+
+# a shell in Mario's hands pulls him through the water (finds.c)
+edit("player/swim.c", ("    s->speed = fx_max(0, fx_min(s->spin > 0 ? G(70) : G(11.5), s->speed));", "    if(shell_swims()) s->speed = fx_min(fx_max(s->speed, G(12)) + G(0.3), G(20));\n    s->speed = fx_max(0, fx_min(s->spin > 0 ? G(70) : shell_swims() ? G(20) : G(11.5), s->speed));"))
+
+# What only Honeyhive and Gusty Garden let work, in the new levels too (garden.c)
+edit("levels/honeyhive/honeyhive.c",
+     ("    if(a->type == OBJ_ROCKCREATOR || a->type == OBJ_ROCK) return false;\n", "    if(garden_kind(a->type)) return true;\n    if(a->type == OBJ_ROCKCREATOR || a->type == OBJ_ROCK) return false;\n"),
+     ("    if(!honey_stage() && g_game.stage_index != STAGE_BUOYBASE) return;\n", "    if(!honey_stage() && g_game.stage_index != STAGE_BUOYBASE && !garden_kind(a->type)) return;\n"))
+edit("main.c", ('#include "levels/gustygarden/dig_planets.c"\n', '#include "levels/gustygarden/dig_planets.c"\n#include "actors/objects/garden.c"\n'))
+
+# what is fire in the original sets Mario alight like lava, and does not only push him back. A ghost cannot burn
+edit("player/powers/enemy_fire.c", ("       p->action == MA_DEATH)\n        return false;", "       p->action == MA_DEATH || mario_power_mode() == 4)\n        return false;"))
+edit("actors/enemies/fireball.c", ("        actor_hurt_mario(a, 1);", "        mario_receive_enemy_attack_fire(a->position);"))
+edit("actors/bosses/kamella.c", ("            actor_hurt_mario(b, 1);\n", "            if(b->args[0] == 1) actor_hurt_mario(b, 1); else mario_receive_enemy_attack_fire(b->position);      // 1 turns into a shell\n"))

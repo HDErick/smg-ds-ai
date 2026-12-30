@@ -1,11 +1,13 @@
-// Reduces the triangles of a level. All its models come in together, so the budget goes where it shows most.
+// Reduces the triangles of a level. A surface with a back made of triangles of its own counts as one, and gets its back again at the end. All its models come in together, so the budget goes where it shows most.
 // Edges collapse onto one of their two points, cheapest first. The cost is the squared distance to the original surface
 // (quadrics, Garland and Heckbert 1998), in position, texture and painted light at once: 8 dimensions. Rims only shorten
 // along themselves, and no triangle turns over. Where a surface ends at a texture seam, its picture is continued to the new point. Pieces that hang together with nothing else can also go as a whole:
 // that costs their size, squared, times their surface. Used by galaxy.py.
-// in:  int32 triangles, wanted, 0, 0; float largest error, largest piece that may go, 0, 0; triangles: Corner[3], int32 material
+// Triangles can belong to objects. An object counts as much as its weight says, and a hole in it as much as all that it has lost already.
+// in:  int32 triangles, wanted, objects, 1 if objects that touch do not hang together; float largest error, largest piece that may go, 0, 0; triangles: Corner[3], int32 material
 //      texture coordinates and light are already scaled to units of length
-// out: int32 triangles; the triangles left, as above
+//      int32 object of each triangle, or -1; float weight of each object
+// out: int32 triangles; the triangles left, as above; int32 object of each
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +27,7 @@ static List* g_around;                                      // triangles at a po
 static int (*g_face)[3], g_point_n;                         // corners of a triangle as wedges; [0] < 0: gone
 static double (*g_at)[3];
 static unsigned* g_stamp;
+static unsigned char* g_back;                               // 1: this triangle is seen from behind as well
 static Move* g_heap; static int g_heap_n, g_heap_cap;
 
 static void* need(void* p) { if (!p) { fprintf(stderr, "reduce: no memory\n"); exit(1); } return p; }
@@ -159,7 +162,19 @@ static double cost_of(int u, int v, Turn map[MOST], int* map_n, double* error) {
 
 static int* g_piece;                                        // of a point; the first of its points stands for a piece
 static int piece_of(int p) { while (g_piece[p] != p) p = g_piece[p] = g_piece[g_piece[p]]; return p; }
-typedef struct { double lo[3], hi[3], area; int left; } Piece;
+typedef struct { double lo[3], hi[3], area; int left, of; } Piece;
+typedef struct { double lo[3], hi[3], area, lost; } Object;
+
+#define PIECE_COST(p) (((p)->hi[0] - (p)->lo[0]) * ((p)->hi[0] - (p)->lo[0]) + ((p)->hi[1] - (p)->lo[1]) * ((p)->hi[1] - (p)->lo[1]) + ((p)->hi[2] - (p)->lo[2]) * ((p)->hi[2] - (p)->lo[2]))
+static double hole(const Piece* p, const Object* object, const float* weight) {     // what leaving a piece out costs for each of its triangles
+    double wide = PIECE_COST(p), heavy = 1;
+    if (p->of >= 0) {
+        const Object* o = &object[p->of]; double all = PIECE_COST(o), part = (o->lost + p->area) / (o->area > 0 ? o->area : 1);
+        if (all > wide) wide += (all - wide) * (part < 1 ? part : 1);
+        heavy = weight[p->of];
+    }
+    return wide / 4 * p->area * 2 / p->left * heavy;
+}
 
 static int before(const Move* a, const Move* b) { return a->cost != b->cost ? a->cost < b->cost : a->from < b->from; }
 static void heap_put(Move m) {
@@ -211,6 +226,8 @@ int main(int argc, char** argv) {
     int n = head[0], left = 0;
     Triangle* t = need(malloc(sizeof *t * (n + 1)));
     if (fread(t, sizeof *t, n, f) != (size_t)n) { fprintf(stderr, "reduce: file too short\n"); return 1; }
+    int objects = head[2]; int32_t* of = need(malloc(sizeof *of * (n + 1))); float* weight = need(malloc(sizeof *weight * (objects + 1)));
+    if (fread(of, 4, n, f) != (size_t)n || fread(weight, 4, objects, f) != (size_t)objects) { fprintf(stderr, "reduce: file too short\n"); return 1; }
     fclose(f);
 
     size_t size = 1024;
@@ -218,12 +235,12 @@ int main(int argc, char** argv) {
     Slot *points = table_of(size), *wedges = table_of(size);
     size_t wedge_cap = 3 * (size_t)n + 1;
     g_wedge = need(calloc(wedge_cap, sizeof *g_wedge)); g_at = need(calloc(3 * (size_t)n + 1, sizeof *g_at));
-    g_face = need(calloc(n + 1, sizeof *g_face));
+    g_face = need(calloc(n + 1, sizeof *g_face)); g_back = need(calloc(n + 1, 1));
     for (int i = 0; i < n; i++) {
         int p[3];
         for (int k = 0; k < 3; k++) {
             const float* v = t[i].c[k].v;
-            int64_t where[4] = {llround(v[0] * 4.0), llround(v[1] * 4.0), llround(v[2] * 4.0), 0};
+            int64_t where[4] = {llround(v[0] * 4.0), llround(v[1] * 4.0), llround(v[2] * 4.0), head[3] ? of[i] + 1 : 0};
             int known = g_point_n; p[k] = find(points, size, where, &g_point_n);
             if (g_point_n > known) for (int j = 0; j < 3; j++) g_at[p[k]][j] = v[j];
             int64_t which[4] = {p[k], t[i].material, llround(v[3] * 4.0), llround(v[4] * 4.0)};
@@ -240,19 +257,23 @@ int main(int argc, char** argv) {
         for (int j = 0; j < N; j++) g_wedge[w].v[j] /= g_wedge[w].n;
         for (int j = 0; j < 3; j++) g_wedge[w].v[j] = g_at[g_wedge[w].point][j];
     }
+    int32_t* behind = need(malloc(sizeof *behind * (n + 1)));      // the material of its back
     g_around = need(calloc(g_point_n + 1, sizeof *g_around)); g_stamp = need(calloc(g_point_n + 1, sizeof *g_stamp));
     for (int i = 0; i < n; i++) {
         if (g_face[i][0] < 0) continue;
         int p[3]; for (int k = 0; k < 3; k++) p[k] = g_wedge[g_face[i][k]].point;
-        List* l = &g_around[p[0]]; int twice = 0;           // the same triangle twice is of no use
+        List* l = &g_around[p[0]]; int twice = 0, back = -1;           // the same triangle twice is of no use
         for (int k = 0; k < l->n && !twice; k++) {
             const int* o = g_face[l->v[k]]; int c = corner_at(l->v[k], p[0]);
             twice = g_wedge[o[(c + 1) % 3]].point == p[1] && g_wedge[o[(c + 2) % 3]].point == p[2];
+            if (g_wedge[o[(c + 1) % 3]].point == p[2] && g_wedge[o[(c + 2) % 3]].point == p[1]) back = l->v[k];
         }
+        if (!twice && back >= 0) { g_back[back] = 1; behind[back] = t[i].material; twice = 1; }
         if (twice) { g_face[i][0] = -1; continue; }
         left++;
         for (int k = 0; k < 3; k++) push(&g_around[p[k]], i);
     }
+    for (int i = 0; i < n; i++) if (g_face[i][0] >= 0) left += g_back[i];
     int start = left;
     for (int i = 0; i < n; i++) {
         if (g_face[i][0] < 0) continue;
@@ -264,7 +285,8 @@ int main(int argc, char** argv) {
         s = sqrt(dotn(e[0], e[0], N)); for (int j = 0; j < N; j++) e[0][j] /= s > 0 ? s : 1;
         s = dotn(e[1], e[0], N); for (int j = 0; j < N; j++) e[1][j] -= s * e[0][j];
         s = sqrt(dotn(e[1], e[1], N)); for (int j = 0; j < N; j++) e[1][j] /= s > 1e-9 ? s : 1;
-        Quadric q = flat(w[0]->v, e, 2, area, area);
+        double heavy = of[i] < 0 ? 1 : weight[of[i]];
+        Quadric q = flat(w[0]->v, e, 2, area * heavy, area * heavy);
         for (int k = 0; k < 3; k++) {
             add(&w[k]->q, &q);
             // a side without a neighbour, or one with another surface: keeps its line
@@ -279,7 +301,7 @@ int main(int argc, char** argv) {
             sub3(g_at[b], g_at[a], d); s = dotn(d, d, 3);
             for (int j = 0; j < 3; j++) { line[0][j] = d[j] / sqrt(s); p[j] = g_at[a][j]; }
             for (int j = 0; j < 5; j++) line[1 + j][3 + j] = 1;
-            Quadric r = flat(p, line, 6, s * (others ? 0.7 : 2), 0);
+            Quadric r = flat(p, line, 6, s * (others ? 0.7 : 2) * heavy, 0);
             add(&w[k]->q, &r); add(&w[(k + 1) % 3]->q, &r);
         }
     }
@@ -288,6 +310,7 @@ int main(int argc, char** argv) {
     for (int p = 0; p < g_point_n; p++) g_piece[p] = p;
     for (int i = 0; i < n; i++) if (g_face[i][0] >= 0) for (int k = 1; k < 3; k++) g_piece[piece_of(g_wedge[g_face[i][k]].point)] = piece_of(g_wedge[g_face[i][0]].point);
     Piece* pieces = need(calloc(g_point_n + 1, sizeof *pieces));
+    Object* object = need(calloc(objects + 1, sizeof *object));
     List* members = need(calloc(g_point_n + 1, sizeof *members));
     if (limits[1] > 0) for (int i = 0; i < n; i++) {
         if (g_face[i][0] < 0) continue;
@@ -297,24 +320,33 @@ int main(int argc, char** argv) {
             q[k] = g_at[g_wedge[g_face[i][k]].point];
             for (int j = 0; j < 3; j++) { if ((!p->left && !k) || q[k][j] < p->lo[j]) p->lo[j] = q[k][j]; if ((!p->left && !k) || q[k][j] > p->hi[j]) p->hi[j] = q[k][j]; }
         }
-        sub3(q[1], q[0], x); sub3(q[2], q[0], y); cross(x, y, c); p->area += sqrt(dotn(c, c, 3)) / 2; p->left++;
+        sub3(q[1], q[0], x); sub3(q[2], q[0], y); cross(x, y, c); double area = sqrt(dotn(c, c, 3)) / 2 * (1 + g_back[i]); p->area += area; p->of = of[i];
+        if (of[i] >= 0) {
+            Object* o = &object[of[i]];
+            for (int k = 0; k < 3; k++) for (int j = 0; j < 3; j++) {
+                if ((!o->area && !k) || q[k][j] < o->lo[j]) o->lo[j] = q[k][j];
+                if ((!o->area && !k) || q[k][j] > o->hi[j]) o->hi[j] = q[k][j];
+            }
+            o->area += area;
+        }
+        p->left += 1 + g_back[i];
     }
-#define PIECE_COST(p) (((p)->hi[0] - (p)->lo[0]) * ((p)->hi[0] - (p)->lo[0]) + ((p)->hi[1] - (p)->lo[1]) * ((p)->hi[1] - (p)->lo[1]) + ((p)->hi[2] - (p)->lo[2]) * ((p)->hi[2] - (p)->lo[2]))
-    for (int p = 0; p < g_point_n; p++) if (pieces[p].left && PIECE_COST(&pieces[p]) <= limits[1] * limits[1]) heap_put((Move){.cost = PIECE_COST(&pieces[p]) / 4 * pieces[p].area * 2 / pieces[p].left, .from = p, .to = -1});
+    for (int p = 0; p < g_point_n; p++) if (pieces[p].left && PIECE_COST(&pieces[p]) <= limits[1] * limits[1]) heap_put((Move){.cost = hole(&pieces[p], object, weight), .from = p, .to = -1});
     double worst = 0, largest = 0; int gone = 0;
     while (left > head[1] && g_heap_n) {
         Move m = heap_take();
         if (m.to < 0) {
             Piece* p = &pieces[m.from];
             if (!p->left) continue;
-            double cost = PIECE_COST(p) / 4 * p->area * 2 / p->left;      // fewer triangles than when it was looked at: less to win
+            double cost = hole(p, object, weight);      // fewer triangles than when it was looked at: less to win
             if (cost > m.cost * 1.01) { m.cost = cost; heap_put(m); continue; }
             for (int i = 0; i < members[m.from].n; i++) {
                 int t = members[m.from].v[i];
                 if (g_face[t][0] < 0) continue;
                 for (int k = 0; k < 3; k++) { int q = g_wedge[g_face[t][k]].point; g_around[q].n = 0; g_stamp[q]++; }
-                g_face[t][0] = -1; left--;
+                g_face[t][0] = -1; left -= 1 + g_back[t];
             }
+            if (p->of >= 0) object[p->of].lost += p->area;
             p->left = 0; gone++;
             if (sqrt(PIECE_COST(p)) > largest) largest = sqrt(PIECE_COST(p));
             continue;
@@ -342,7 +374,7 @@ int main(int argc, char** argv) {
             int t = l->v[i], ku = corner_at(t, m.from);
             if (corner_at(t, m.to) >= 0) {
                 for (int k = 0; k < 3; k++) if (k != ku) drop(&g_around[g_wedge[g_face[t][k]].point], t);
-                g_face[t][0] = -1; left--; pieces[piece_of(m.to)].left--;
+                g_face[t][0] = -1; left -= 1 + g_back[t]; pieces[piece_of(m.to)].left -= 1 + g_back[t];
                 continue;
             }
             for (int k = 0; k < map_n; k++) if (map[k].from == g_face[t][ku]) { g_face[t][ku] = map[k].to; break; }
@@ -365,7 +397,9 @@ int main(int argc, char** argv) {
         Triangle r = {.material = t[i].material};
         for (int k = 0; k < 3; k++) for (int j = 0; j < N; j++) r.c[k].v[j] = (float)g_wedge[g_face[i][k]].v[j];
         fwrite(&r, sizeof r, 1, f);
+        if (g_back[i]) { Corner c = r.c[1]; r.c[1] = r.c[2]; r.c[2] = c; r.material = behind[i]; fwrite(&r, sizeof r, 1, f); }
     }
+    for (int i = 0; i < n; i++) for (int k = 0; g_face[i][0] >= 0 && k <= g_back[i]; k++) fwrite(&of[i], 4, 1, f);
     fclose(f);
     printf("%d of %d triangles, at most %.1f units off", left, start, worst);
     if (gone) printf(", %d small pieces left out, at most %.0f units across", gone, largest);

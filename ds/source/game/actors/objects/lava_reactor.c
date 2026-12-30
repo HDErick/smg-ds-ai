@@ -81,6 +81,7 @@ static void lavaarch_think(Actor* a){
 static void lava_reactor_figures(const CameraView* view){
     for(int i = 0; i < g_game.actor_count; i++){
         const Actor* a = &g_game.actors[i];
+        if(a->active && a->type == OBJ_LAVABUBBLE && a->state != FLAME_OUT) fire_at(FIRE_BUBBLE, a->position, a->velocity, a->up, a->front, 64);
         if(!a->active || a->type != OBJ_LAVAARCH) continue;
         v3 at, front;
         for(int k = 0; k < ARCH_PIECES; k++){
@@ -108,7 +109,7 @@ static int otaking2_returned(const Actor* a){ return otaking2() ? fx_max(a->heal
 static void otaking2_tick(Actor* a){
     if(!otaking2()) return;
     bool over = a->state == OTAKING_DOWN || a->state == OTAKING_GONE;
-    if(a->state == OTAKING_FIRE_WAIT && a->timer == 1 && !a->health && !a->args[2] && g_audio.current_music != MUSIC_MBGM_BOSS_04) audio_play_music(MUSIC_MBGM_BOSS_04);
+    if(a->state == OTAKING_FIRE_WAIT && a->timer == 1 && !a->health && !a->args[2] && g_audio.current_music != MUSIC_BOSS_01_A) audio_play_music(MUSIC_BOSS_01_A);
     switch_set(actor_switch_key(a, SWITCH_B), a->health == 2 && a->state < OTAKING_DAMAGE);                 // his crown is gone: meteors
     if(over){
         if(a->timer < 3) for(int i = 0; i < g_game.actor_count; i++) if(g_game.actors[i].active && g_game.actors[i].type == OBJ_LAVABUBBLE) lavabubble_put_out(&g_game.actors[i]);

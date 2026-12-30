@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
 import bosses, shapes                                                                                # noqa: E402
 import light                                                                                 # noqa: E402
 import stages_pool as pool                                                                   # noqa: E402
-import textures_gx                                                                           # noqa: E402
+import figures_j3d, textures_gx                                                              # noqa: E402
 from common import Dump, read_pak, u16, u32, yaz0_decompress                                 # noqa: E402
 from figures_j3d import material_info                                                        # noqa: E402
 from stages_galaxy import (AREAS, GRAVITY_KINDS, Arc, Galaxy, GalaxyLines, Names, fmt_csv, g2p, g2v, jhash, read_bcsv,  # noqa: E402
@@ -23,6 +23,7 @@ from stages_galaxy import (AREAS, GRAVITY_KINDS, Arc, Galaxy, GalaxyLines, Names
 ORIG = os.path.join("build", "orig", "files")
 LIGHT_UNITS, TEXTURE_SHARE = 120.0, 0.35        # what a step from dark to bright, and a shifted picture, count for in units of length
 COLLISION_ERROR = 3.0                           # units the walkable surface may move; Mario is about 155 tall
+SHARP = 128                                     # texels: the largest picture
 NEAR, FAR = 5000, 900                           # triangles, unless galaxies.json says otherwise
 NEAR_PIECE, FAR_PIECE = 1200.0, 4000.0          # separate parts up to this size may be left out
 SOLID_MOST, POINTS_MOST = 29000, 32000          # what the asset compiler takes in one level
@@ -52,6 +53,12 @@ STAYS = {"ElectricRail", "ElectricBall", "JumpHole", "CoconutTree", "WanwanRolli
          "AsteroidBlockRotateStepA", "InvisibleWall10x10", "InvisibleWall10x20"}      # with a rail or a turn that means something else
 FALLS = {"KoopaBattleMapStair", "KoopaBattleMapStairBig"}      # knocked out by a meteor, args[0] ticks after its SW_A goes on
 SINKS = {"FloaterOtakingFloaterA"}                         # goes down under Mario, until its SW_A is on
+LANDS = {"DesertMovingLand", "DesertMovingLandSmall"}       # go up and down with two switches, args[0] units in args[1] and args[2] ticks
+STILL = {"AssemblyBlockPartsIceB", "AssemblyBlockPartsIceC", "AssemblyBlockPartsIceD", "AssemblyBlockPartsIceE", "AssemblyBlockPartsTimerA", "BattleShipElevator", "BeamGoRoundPlanet",
+         "BlueStarCupsulePlanet", "BumpAppearPlanet", "ChoConveyorPlanetB", "ChooChooTrain", "HeavensDoorInsidePlanetPartsA", "KameckShipLv1", "KoopaBattleMapStair",
+         "KoopaBattleMapStairBig", "KoopaBattleMapStairTurn", "KoopaJrKillerShipA", "KoopaShipA", "KoopaShipB", "KoopaShipC", "KoopaShipManholeCover", "LavaBreakBridge", "MechaKoopaPartsArmLeft",
+         "MechaKoopaPartsArmRight", "MechaKoopaPartsCaterpillar", "MechaKoopaPartsRollerA", "NutShipFleetBridge", "PhantomHolePlanet", "PlanetRocket", "ReverseGravityRoomPlanet", "SpaceSeparatorA",
+         "SpaceShipStep", "TeresaRacePartsB", "TeresaRacePartsBallA", "TeresaRaceSpaceStickA", "TeresaRaceSpaceStickB", "UFONormalB"}      # ground to stand on, although it has an animation
 PART_SOLID, PART_MOST, PART_RADIUS = 700, 160, 6000.0    # solid triangles in the original and here; the largest piece that may move
 
 
@@ -64,7 +71,10 @@ def moves(level, o):
     if o["name"] in SINKS:
         sw = o.get("switches") or {}; start = switch_key(level.lines.zone_of(o), sw["SW_A"]) if "SW_A" in sw else -1
         return {"rail": -1, "wait": 0, "turn": 0, "angle": 0, "axis": 90, "stop": 0, "again": 0, "appear": -1, "start": start}
-    if o["name"] in FALLS:
+    if o["name"] in LANDS:
+        far, down, up = (v if v > 0 else d for v, d in zip(o["args"], (2000, 720, 720))); sw = o.get("switches") or {}; key = lambda k: switch_key(level.lines.zone_of(o), sw[k]) if k in sw else -1
+        return {"rail": -1, "wait": 0, "turn": down, "angle": far, "axis": 92, "stop": up, "again": 0, "appear": key("SW_APPEAR"), "start": key("SW_B"), "second": key("SW_A")}
+    if o["name"] in FALLS and "SW_A" in (o.get("switches") or {}):
         return {"rail": -1, "wait": 0, "turn": 0, "angle": 0, "axis": 91, "stop": max(o["args"][0], 0), "again": 0, "appear": -1, "start": switch_key(level.lines.zone_of(o), o["switches"]["SW_A"])}
     get = lambda n, default: next((v for v in (o["fields"].get(MOVING[n]), o["fields"].get(n)) if v not in (None, -1)), default)
     rail, condition, turn = rail_of(level, o), get("MoveConditionType", 0), get("RotateSpeed", 0); sw = o.get("switches") or {}
@@ -132,10 +142,10 @@ class Shelf:
         return self.known[name]
 
 
-def is_sky(name): return name.endswith("Sky") or "SkyA" in name or name in ("VROrbit", "VRDarkSpace", "CelestrialSphere", "SkyUniverse")
+def is_sky(name): return name.endswith("Sky") or "SkyA" in name or name in ("VROrbit", "VRDarkSpace", "VRSandwichSun", "CelestrialSphere", "SkyUniverse")
 
 
-GLOW = {"SphereAir"}      # shells of air around a planet: seen through in the original, here they would hide it
+GLOW = {"SphereAir", "DarknessRoomAir"}      # shells of air around a planet: seen through in the original, here they would hide it
 
 
 def sort_objects(shelf, objects, known, choice):
@@ -144,7 +154,7 @@ def sort_objects(shelf, objects, known, choice):
     for o in objects:
         name = o["name"]
         if not o["scenarios"] or name in known or name in QUIET or name in AREAS or name in GRAVITY_KINDS or name.endswith("Zone"): continue
-        if name in GLOW or name in choice.get("skip", ()): continue
+        if name in GLOW or name == "PowerStarHalo" or name in choice.get("skip", ()): continue
         if not shelf.file(name): missing[name] += 1; continue
         if is_sky(name): skies.append(name); continue
         _, files = shelf.get(name)
@@ -152,7 +162,7 @@ def sort_objects(shelf, objects, known, choice):
         solid = any(f.endswith(".kcl") for f in files)
         moves = any(f.endswith(".bck") for f in files)
         # animated things without a surface to stand on are characters, and need code of their own
-        if name in choice.get("still", ()) or (solid and not moves) or (model and not moves and not solid): ground.append(o)
+        if name in LANDS or name in STILL or name in choice.get("still", ()) or (solid and not moves) or (model and not moves and not solid): ground.append(o)
         else: missing[name] += 1
     return ground, skies, missing
 
@@ -207,22 +217,36 @@ class Surface(light.Material):
             out.append(min(max(regs[0], 0.0), 1.0))
         return out
 
-    def picture(self, paint):
-        """32x32 of (r, g, b, a), top row first, with the average paint already in it"""
+    def full(self):
+        """The size of its picture that loses nothing, within what a level of the DS has room for, and which ways a mirrored half does"""
+        if not self.first: return (32, 32), (False, False)
+        coord, main = self.first; tex = self.maps[main]; out, half = [], []
+        others = [(self.maps[o[1]], o[0]) for o in self.orders if o and o[1] < 8 and self.maps[o[1]] and o[0] < 8 and o[0] != coord and self.source(o[0]) == self.source(coord)]
+        for k in (0, 1):
+            half.append(tex.wrap[k] == 2 and not others)          # mirrored: the hardware can do that, one half is enough
+            most = tex.levels[0][k] * (2 if tex.wrap[k] == 2 and others else 1); n = 16 if half[k] else 32
+            for t, c in others: most = max(most, t.levels[0][k] * self.scale(c)[k] / self.scale(coord)[k])       # laid more often is finer
+            while n < most and n < SHARP: n *= 2
+            out.append(n)
+        return tuple(out), tuple(half)
+
+    def picture(self, paint, wide=32, high=32, half=(False, False)):
+        """A picture of (r, g, b, a), top row first, with the average paint already in it"""
         coord, main = self.first if self.first else (None, None); tex = self.maps[main] if self.first else None; out = []
-        twice = [2 if tex and tex.wrap[k] == 2 else 1 for k in (0, 1)]            # mirrored: the picture holds both halves
-        for y in range(32):
-            for x in range(32):
-                u, v = (x + 0.5) / 32 * twice[0], (y + 0.5) / 32 * twice[1]; samples, hole = [], 255
+        twice = [2 if tex and tex.wrap[k] == 2 and not half[k] else 1 for k in (0, 1)]            # mirrored: the picture holds both halves
+        du, dv = twice[0] / wide, twice[1] / high
+        for y in range(high):
+            for x in range(wide):
+                u, v = (x + 0.5) * du, (y + 0.5) * dv; samples, hole = [], 255
                 for order in self.orders:
                     t = self.maps[order[1]] if order and order[1] < 8 else None
                     if not t: samples.append(((1.0, 1.0, 1.0), 1.0)); continue
-                    if order[0] == coord: s = t.average(u, v, twice[0] / 32, twice[1] / 32)
+                    if order[0] == coord: s = t.average(u, v, du, dv)
                     elif order[0] < 8 and coord is not None and self.source(order[0]) == self.source(coord):      # same coordinates, laid at another size
-                        a, b = self.scale(order[0]), self.scale(coord); s = t.average(u * a[0] / b[0], v * a[1] / b[1], twice[0] / 32 * a[0] / b[0], twice[1] / 32 * a[1] / b[1])
+                        a, b = self.scale(order[0]), self.scale(coord); s = t.average(u * a[0] / b[0], v * a[1] / b[1], du * a[0] / b[0], dv * a[1] / b[1])
                     else: s = t.whole()
                     samples.append((s[:3], s[3]))
-                if tex and self.info["alpha_mode"] != "OPAQUE": hole = 255 if tex.average(u, v, twice[0] / 32, twice[1] / 32)[3] >= 0.5 else 0
+                if tex and self.info["alpha_mode"] != "OPAQUE": hole = 255 if tex.average(u, v, du, dv)[3] >= 0.5 else 0
                 out.append((*(round(255 * c) for c in self.mix(samples, paint)), hole))
         return out
 
@@ -294,7 +318,8 @@ def open_ways(objects, known):
 
 # What brings the star of a mission out, by the names the disc has for it, as far as the engine has it in any level:
 # the large crystal cage, the note fairy, the puzzle of panels, 100 coins, the king of the lava, the great bosses
-BRINGS = {"\u30af\u30ea\u30b9\u30bf\u30eb\u30b1\u30fc\u30b8[\u5927]", "\u97f3\u7b26\u306e\u5996\u7cbe", "\u30d5\u30ea\u30c3\u30d7\u30d1\u30cd\u30eb\u76e3\u8996\u8005",
+BRINGS = {"\u30c7\u30a3\u30ce\u30d1\u30c3\u30af\u30f3Vs2", "\u30dc\u30b9\u30d9\u30fc\u30b4\u30de\u30f3", "\u30c1\u30b3\u96c6\u3081", "\u30af\u30ea\u30dc\u30fc\u5168\u6ec5\u30c1\u30a7\u30c3\u30ab\u30fc", "\u58ca\u308c\u308b\u7c60[\u56de\u8ee2\u30bf\u30a4\u30d7]",        # the Lumas, the Goombas, the turning cage
+          "\u30af\u30ea\u30b9\u30bf\u30eb\u30b1\u30fc\u30b8[\u5927]", "\u97f3\u7b26\u306e\u5996\u7cbe", "\u30d5\u30ea\u30c3\u30d7\u30d1\u30cd\u30eb\u76e3\u8996\u8005",
           "\uff11\uff10\uff10\u679a\u30b3\u30a4\u30f3", "\u30aa\u30bf\u30ad\u30f3\u30b0",
           # Megaleg, Bowser, Bowser Jr.'s airship, Bowser twice more
           "\u4e09\u811a\u30dc\u30b9", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff11\uff09", "\u30af\u30c3\u30d1\uff2a\uff52\u30b7\u30c3\u30d7", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff12\uff09", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff13\uff09"}
@@ -309,13 +334,29 @@ def early_stars(scenarios, also=()):
     return sorted(early)
 
 
+def bring_near(data, choice):
+    """Some galaxies are two places far apart, more than the engine's numbers reach. "shift" in galaxies.json is [x that lies between
+    them, how far the place below it moves, how far the one above]"""
+    if "shift" not in choice: return data
+    middle, low, high = choice["shift"]; to = lambda p: [v + d for v, d in zip(p, high if p[0] > middle else low)]
+    for o in data["objects"]:
+        o["world"], o["local"] = ({**o[k], "pos": to(o[k]["pos"])} for k in ("world", "local")); o["raw"] = [to(o["raw"][0]), *o["raw"][1:]]
+    for r in data["rails"]:
+        for p in r["points"]: p.update({k: to(p[k]) for k in ("pos", "ctrl_in", "ctrl_out")})
+    return data
+
+
 class Level:
     """The drawn and the solid triangles of a galaxy, in the world of the original"""
     def __init__(self, disc, galaxy, known, choice):
         self.shelf, self.choice = Shelf(disc), choice
-        self.source = Galaxy(self.shelf.dump, galaxy); self.data = self.source.build()
+        self.source = Galaxy(self.shelf.dump, galaxy); self.data = bring_near(self.source.build(), choice)
         for o in self.data["objects"]:                                                             # the bosses and the rides are there when Mario comes
             if settings()["types"].get(o["name"]) in ("bowser", "bowserjr", "megaleg", "driftpearl", "rollglobe"): (o.get("switches") or {}).pop("SW_APPEAR", None)
+            if o["name"].startswith("TreasureBox"):                                                 # what is in a chest (finds.c)
+                inside = [i for i, n in enumerate(("Empty", "Coin", "OneUp", "LifeUp", "BlueChip", "YellowChip", "AirBubble")) if o["name"].endswith(n)]
+                o["args"] = [*(list(o["args"]) + [-1] * 8)[:7], inside[0] if inside else 0]
+            if o["name"] == "ChildKuribo": o["args"] = [*(list(o["args"]) + [-1] * 8)[:7], 77]         # one of those that all have to go
             if o["name"] == "CoinReplica": o["name"] = "Coin"; o["switches"] = {"SW_APPEAR": v for k, v in (o.get("switches") or {}).items() if k == "SW_A"}      # out of a cage
             for key in (o["name"], "%s@%s" % (o["name"], o["zone"])):
                 if key in choice.get("move", {}): self.move(o, choice["move"][key])
@@ -330,7 +371,7 @@ class Level:
             self.machine.append((number, part, found))
         for o in self.ground:
             how = moves(self, o)
-            if how and (len(self.collision(o["name"])) > PART_SOLID or self.reach(o) > PART_RADIUS): how = None
+            if how and o["name"] not in LANDS and (len(self.collision(o["name"])) > PART_SOLID or self.reach(o) > PART_RADIUS): how = None
             self.movers.append((o, how)) if how else stays.append(o)
         self.ground = stays; self.every = scen_mask([s["no"] for s in self.data["scenarios"]])
         self.surfaces, self.models = [], {}
@@ -393,12 +434,13 @@ class Level:
 
     def load(self):
         for o in self.ground:
-            place = pool.placement_world(o, self.data["zone_placements"])
+            place = pool.placement_world(o, self.data["zone_placements"]); first = len(self.drawn)
             for tri, s in self.model(o["name"]):
                 self.drawn.append(([at(place, p) for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, self.missions(o)))
+            # seen from close by a small planet fills the view as a large one does; what Mario cannot stand on counts less
+            area = sum(size(cross(*t[0])) for t in self.drawn[first:]) / 2; whose = o["index"], min(max(math.sqrt(1e7 / max(area, 1)), 0.31), 5) if self.collision(o["name"]) else 0.3, o["name"]
+            for k in range(first, len(self.drawn)): self.drawn[k] = (*self.drawn[k][:4], Part(self.drawn[k][4], whose))
             for tri, attributes in self.collision(o["name"]): self.solid.append(([at(place, p) for p in tri], attributes, self.missions(o)))
-        for own in self.choice.get("own", ()):                                                      # our own places: shapes.py
-            self.put(own["shape"], shapes.place(own["shape"], own["at"]), own.get("solid"))
         for path in self.tracks: self.put("track", shapes.stand(shapes.track(path)))
 
     def put(self, name, made, solid=False):
@@ -429,17 +471,21 @@ class Level:
         while u32(data, p) != 0xFF:
             if u32(data, p) == 11: form = u32(data, p + 8)
             p += 16
-        numbers = {}
+        numbers = {}; normals = figures_j3d.Model(data).arrays.get(10) if self.choice.get("mirror") else None
         for shape in model.shapes:
             if shape["material"] is None or shape["material"] in self.choice.get("bare", {}).get(name, ()): continue      # layers of a model to leave out
-            surface = surfaces[shape["material"]]
+            surface = surfaces[shape["material"]]; surface.name = model.materials[shape["material"]]["name"]
             if shape["material"] not in numbers:
                 numbers[shape["material"]] = len(self.surfaces); self.surfaces.append(["%s_%d" % (name.lower(), shape["material"]), surface])
             src = surface.source(surface.first[0]) if surface.first else None; array = model.arrays.get(13 + src) if src is not None else None
+            shine = self.choice.get("mirror") and not surface.first and next(((c, m) for c, m in filter(None, surface.orders) if c < 8 and m < 8 and surface.maps[m] and surface.gens[c][1] == 1), None)
+            if shine: surface.first = shine                                 # a picture of the surroundings, laid by the direction of the surface: as seen from above and in front
             corners = []
             for drw, att in shape["verts"]:
                 if 9 not in att: corners.append(None); continue
                 uv = surface.lay(surface.first[0], *array[att[13 + src]][:2]) if array and 13 + src in att else (0.0, 0.0)
+                if surface.first and surface.gens[surface.first[0]][1] == 1 and normals and 10 in att:
+                    n = normals[att[10]]; uv = 0.5 + 0.48 * n[0], 0.5 - 0.48 * (0.7 * n[1] - 0.7 * n[2])
                 if array: uv = [x / (2 if surface.maps[surface.first[1]].wrap[k] == 2 else 1) for k, x in enumerate(uv)]
                 c = vtx + paint + 4 * att[11] if paint and form == 5 and 11 in att and surface.painted else None
                 corners.append((model.position(drw, att[9]), (uv[0], 1 - uv[1]), tuple(data[c:c + 3]) if c else None))
@@ -478,23 +524,63 @@ class Level:
             area[s][0] += a; area[s][1] += abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0)) / 2
             for c in colours:
                 if c: paint[s] = [x + y * a for x, y in zip(paint[s], (*(v / 255 for v in c), 1.0))]
-        pictures = {}
+        pictures = {}; self.paints = {}
         for entry, p, (a, b) in zip(self.surfaces, paint, area):
-            surface = entry[1]; mean = [v / p[3] for v in p[:3]] if p[3] else [1.0] * 3
+            surface = entry[1]; mean = [v / p[3] for v in p[:3]] if p[3] else [1.0] * 3; self.paints.setdefault(entry[0], (surface, mean))
             px = surface.picture(mean); name = pictures.setdefault(tuple(px), entry[0])
             entry[2:5] = [name, px, min(max(math.sqrt(a / b), 50.0), 20000.0) if b > 1e-9 else 1000.0]
 
 
+    def write_sharp(self, folder, names):
+        """The pictures again in full size, for convert.py, which gives each as much of the level's texture memory as it is worth"""
+        os.makedirs(folder, exist_ok=True)
+        for f in os.listdir(folder): os.remove(os.path.join(folder, f))
+        halves = {}
+        for name in sorted(names):
+            surface, mean = self.paints[name]
+            if not hasattr(surface, "full"): continue             # our own
+            size, half = surface.full()
+            if size == (32, 32) and not any(half): continue
+            write_png(os.path.join(folder, name + ".png"), *size, surface.picture(mean, *size, half)); halves[name] = half
+        with open(os.path.join(folder, "halves.json"), "w") as f: json.dump(halves, f)
+
+
 # --- reduction ---------------------------------------------------------------------------------------------------------
-def reduce(tool, scratch, triangles, wanted, error=0.0, piece=0.0):
+class Part(int):
+    """The number of a material that knows (object, how much it counts, model)"""
+    def __new__(cls, value, whose): self = super().__new__(cls, value); self.whose = whose; return self
+
+
+def reduce(tool, scratch, triangles, wanted, error=0.0, piece=0.0, apart=False):
     """triangles: ([(x, y, z, u, v, r, g, b)] * 3, number of the material). piece: separate parts up to this size may go altogether"""
-    pack = struct.Struct("<24fi")
+    pack = struct.Struct("<24fi"); whose = [getattr(m, "whose", None) for _, m in triangles]; objects = {}                # Part: which object a triangle is of
+    for w in whose:
+        if w: objects.setdefault(w[0], (len(objects), w))
     with open(scratch + ".in", "wb") as f:
-        f.write(struct.pack("<4i4f", len(triangles), wanted, 0, 0, error, piece, 0, 0)); f.write(b"".join(pack.pack(*c[0], *c[1], *c[2], m) for c, m in triangles))
+        f.write(struct.pack("<4i4f", len(triangles), wanted, len(objects), apart, error, piece, 0, 0)); f.write(b"".join(pack.pack(*c[0], *c[1], *c[2], m) for c, m in triangles))
+        f.write(struct.pack("<%di" % len(whose), *(objects[w[0]][0] if w else -1 for w in whose)) + struct.pack("<%df" % len(objects), *(w[1] for _, w in objects.values())))
     said = subprocess.check_output([tool, scratch + ".in", scratch + ".out"]).decode().strip()
     with open(scratch + ".out", "rb") as f: b = f.read()
     os.remove(scratch + ".in"); os.remove(scratch + ".out")
-    return [((v[0:8], v[8:16], v[16:24]), v[24]) for v in pack.iter_unpack(b[4:])], said
+    left = struct.unpack("<i", b[:4])[0]; end = 4 + left * pack.size; marks = {n: w for n, w in objects.values()}
+    return [((v[0:8], v[8:16], v[16:24]), Part(v[24], marks[n]) if n >= 0 else v[24]) for v, (n,) in zip(pack.iter_unpack(b[4:end]), struct.iter_unpack("<i", b[end:]))], said
+
+
+def share_out(tool, scratch, triangles, wanted, error, piece):
+    """As reduce, but no model may take more than its share of the triangles for itself: the others would be left with next to nothing"""
+    own, said, cap, whole, name = [], [], max(wanted // 3, 900), (triangles, wanted), lambda t: getattr(t[1], "whose", (0, 0, ""))[2]
+    whose = {}
+    for t in triangles: whose[name(t)] = max(whose.get(name(t), 0), getattr(t[1], "whose", (0, 0, ""))[1])
+    while True:
+        few, word = reduce(tool, scratch, triangles, wanted, error, piece); many = collections.Counter(map(name, few)); many.pop("", None)
+        top = lambda m: max(cap if whose[m] > 0.3 else cap // 4, 12 * len({t[1].whose[0] for t in triangles if name(t) == m})); greedy = [m for m, n in many.items() if n > top(m) * 1.25]
+        if not greedy:
+            if said and len(few) < wanted * 0.97 and len(own) + len(few) < len(whole[0]):                # more than the others can use: larger shares
+                own, said, cap, (triangles, wanted) = [], [], cap * 3 // 2, whole; continue
+            return own + few, "; ".join(said + [word])
+        for m in greedy:
+            mine = [t for t in triangles if name(t) == m]; kept, _ = reduce(tool, scratch, mine, top(m), error, piece, True); own += kept; wanted -= len(kept); said.append("%s: %d instead of %d" % (m, len(kept), many[m]))
+        triangles = [t for t in triangles if name(t) not in greedy]
 
 
 def hull(points):
@@ -546,7 +632,7 @@ def drawn_triangles(level):
         for p, uv, c in zip(points, uvs, colours):
             lit = surface.light(c) if c else None
             corners.append((*p, uv[0] * repeat, uv[1] * repeat, *(v * LIGHT_UNITS for v in lit or (1, 1, 1))))
-        out.append((corners, s << 8 | missions))
+        out.append((corners, Part(s << 8 | missions, missions.whose) if isinstance(missions, Part) else s << 8 | missions))
     return out
 
 
@@ -560,6 +646,7 @@ class ObjFile:
     def face(self, material, points, uvs=None):
         p = [self.number(self.v, "v", tuple(round(x * self.scale, 6) for x in q)) for q in points]
         if len(set(p)) < 3 or (self.scale == 0.001 or self.name.startswith("mv_")) and thin(points, 1.5 if uvs else 0.9): return False       # nothing left in whole units
+        if not all(any(cross(*([whole(x * self.scale * 1000) for x in q] for q in points))) for whole in (int, round)): return False       # a figure's points on one line
         t = [self.number(self.vt, "vt", tuple(round(x, 5) for x in q)) for q in uvs or [(0.0, 0.0)] * 3]
         if material != self.material: self.lines.append("usemtl " + material); self.material = material
         self.lines.append("f " + " ".join("%d/%d" % c for c in zip(p, t))); return True
@@ -638,12 +725,14 @@ def build_movers(level, tool, folder, name):
             if solid:
                 codes = collections.Counter(a for _, a in solid); (floor, wall, _), _ = codes.most_common(1)[0]
                 if not wall: wall = next((a[1] for a in codes if a[1] == 7), 0)
-                what["attribute"] = attribute_of(floor, wall); error = COLLISION_ERROR; full = [([(*p, 0, 0, 0, 0, 0) for p in tri], 0) for tri, _ in solid]
+                what["attribute"] = attribute_of(floor, wall); error = COLLISION_ERROR; land = o["name"] in LANDS      # their quicksand is a surface of its own
+                full = [([(*p, 0, 0, 0, 0, 0) for p in tri], 256 * (land and a[0] == 25)) for tri, a in solid]
                 while True:
                     few, _ = reduce(tool, os.path.join(folder, name, own), full, 0, error)
-                    if len(few) <= PART_MOST or error > 300: break
+                    if len(few) <= PART_MOST * (4 if land else 1) or error > 300: break
                     error *= 1.6
                 what["solid"] = [[round(x) for c in corners[::-1] for x in c[:3]] for corners, _ in few]
+                if land: what["own"] = [2 if m else 0 for _, m in few]
         m = pool.placement_world(o, level.data["zone_placements"]); col = lambda k: [m[i][k] / (size([m[j][k] for j in range(3)]) or 1) for i in range(3)]
         places.append(dict(how, shape=shapes[shape][0], pos=[round(v * 256) for v in g2p([m[i][3] for i in range(3)])], up=[round(v * 16384) for v in g2v(col(1))],
                            front=[round(v * 16384) for v in g2v(col(2))], missions=scen_mask(o["scenarios"]), name=o["name"]))
@@ -696,11 +785,11 @@ def build(root, out, name, disc):
         if not mine: sys.exit("fine: %s is not in the level" % model)
         few, said = reduce(tool, scratch, [t for t in full if t[1] >> 8 in mine], many); print("  %s:" % model, said)
         own.append(few); full = [t for t in full if t[1] >> 8 not in mine]
-    near, said = reduce(tool, scratch, full, choice.get("near", NEAR), choice.get("error", 0.0), NEAR_PIECE); print("  near:", said)
+    near, said = share_out(tool, scratch, full, choice.get("near", NEAR), choice.get("error", 0.0), NEAR_PIECE); print("  near:", said)
     wanted, piece = choice.get("far", FAR), FAR_PIECE; places = lambda faces: len({tuple(round(v) for v in c[:3]) for corners, _ in faces for c in corners})
     afar = [face for few in own for face in reduce(tool, scratch, few, FINE_FAR)[0]]; most = FAR_POINTS_MOST - places(afar)
     while True:
-        far, said = reduce(tool, scratch, near, wanted, 0.0, piece)
+        far, said = share_out(tool, scratch, near, wanted, 0.0, piece)
         if places(far) <= most: break
         wanted, piece = wanted * 9 // 10, piece * 1.5
     print("  far:", said)
@@ -733,6 +822,7 @@ def build(root, out, name, disc):
     if len(far) < len(near) * 0.8: obj, materials = ObjFile(name + "_far"), {}; visible(obj, far, materials); obj.save(folder, materials); has_far = True
     else: has_far = False
     for _, _, picture, px, _ in level.surfaces: write_png(os.path.join(folder, picture + ".png"), 32, 32, px)
+    level.write_sharp(os.path.join(out, name, "sharp"), {level.surfaces[m >> 8][2] for _, m in near})
 
     lines = GalaxyLines(level.data, level.source, known).build(); odd = [line.split()[1] for line in lines if line.startswith("gravity ") and line.split()[1] not in GRAVITIES]
     late = {"id=%d" % o["index"]: switch_key(level.lines.zone_of(o), o["switches"]["SW_APPEAR"]) for o in level.data["objects"] if o["name"] in choice.get("gated", ()) and "SW_APPEAR" in (o.get("switches") or {})}
@@ -799,14 +889,68 @@ def flame(surface, ends):
     return out
 
 
+def particle_picture(disc, wanted):
+    """A picture that the disc's particle effects are drawn with"""
+    data = next(b for p, b in Dump(disc).arc("ParticleData/Effect.arc").files if p.lower().endswith(".jpc")); at = u32(data, 12)
+    for _ in range(u16(data, 10)):
+        if data[at + 12:at + 32].split(b"\0")[0].decode() == wanted: return Texture(data[at + 32:at + u32(data, at + 4)], 0)
+        at += u32(data, at + 4)
+    sys.exit("no particle picture " + wanted)
+
+
+def bolts(folder, name, disc, what):
+    """Lightning on the ground all around a spot: `rays` that lie on a ball of radius `ball`, and short ones that stand between them"""
+    picture, px, (near, far, wide, ball), rays = particle_picture(disc, what["bolts"]), [], what["size"], what["rays"]
+    for y in range(32):
+        for x in range(32):
+            r, g, b, a = picture.average(0.08 + 0.84 * (x + 0.5) / 32, 0.04 + 0.92 * (y + 0.5) / 32, 1 / 32, 1 / 32); v = max(r, g, b) * a
+            core = min(max((v - 0.35) / 0.4, 0), 1); px.append((*(round(e + (255 - e) * core) for e in what["rim"]), 255 if v > 0.27 else 0))
+    faces = []
+    def quad(p, uv):
+        for k in ((0, 1, 2), (0, 2, 3)): faces.append((tuple((*p[i], *uv[i], 1, 1, 1) for i in k), 0))
+    for i in range(rays):
+        a = 2 * math.pi * i / rays; ahead, side = (math.sin(a), math.cos(a)), (math.cos(a), -math.sin(a)); reach = far * (1 if i % 2 else 0.72); cuts = 3
+        spot = lambda r, s: (ahead[0] * r + side[0] * s, math.sqrt(ball * ball - r * r - s * s) - ball, ahead[1] * r + side[1] * s)
+        for k in range(cuts):
+            r0, r1 = (near + (reach - near) * j / cuts for j in (k, k + 1)); v0, v1 = 1 - k / cuts, 1 - (k + 1) / cuts
+            quad([spot(r0, -wide), spot(r0, wide), spot(r1, wide), spot(r1, -wide)], [(0, v0), (1, v0), (1, v1), (0, v1)])
+        a += math.pi / rays; x, z = math.sin(a) * reach * 0.7, math.cos(a) * reach * 0.7; dx, dz = math.cos(a) * wide * 0.8, -math.sin(a) * wide * 0.8; low = spot(reach * 0.7, 0)[1]
+        up = [(x - dx, low, z - dz), (x + dx, low, z + dz), (x + dx, low + 2.2 * wide, z + dz), (x - dx, low + 2.2 * wide, z - dz)]; uv = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        quad(up, uv); quad(up[::-1], uv[::-1])
+    return figure_files(folder, name, [[name + "_0", None, name + "_0", px, 1 / TEXTURE_SHARE]], faces, 0.004)
+
+
+def mario_clips(root, folder, name, disc, clips):
+    """More animations for Mario: the points of his figure in poses that the GBA build does not have. rides.c lays them on him"""
+    import mario_figure as M
+    made = os.path.join(root, "build", "constructed", "assets", "figures", "mario")
+    for f in os.listdir(made):
+        if not f.startswith("k_"): copy(os.path.join(made, f), os.path.join(folder, f))
+    meta = json.loads(read_pak(os.path.join(root, "asset_construction", "mario_figure", "mario_figure.pak"))["meta.json"])
+    src = M.Sources(Dump(disc), [(c[0], tuple(x / 1e10 for x in c[1:4]), tuple(x / 1e7 for x in c[4:7])) for c in meta["corrections"]])
+    with open(os.path.join(folder, "mario_base.obj")) as f: base = [round(float(x) * 1e5) for line in f if line.startswith("v ") for x in line.split()[1:4]]
+    groups, lines = M.Builder(src, meta).groups({"mario": base}), ["figure %s mario_base.obj 0.1 0.5" % name]
+    for clip, source, step, *many in clips:                       # many: as many poses as the animation has whose place it takes
+        move = src.bck(source); loop = move.loop_mode == 2; count = many[0] - (not loop) if many else max(1, round(move.frame_count / step)); names = []
+        spec = {"clips": {clip: {"group": 0, "bck": source, "start": 0, "step": step if many and not loop else move.frame_count / count}}}
+        for i in range(count + (not loop)):
+            v = M.predict_key_values(src, groups, spec, clip, i); names.append("k_%s_%02d" % (clip, i))
+            with open(os.path.join(folder, names[-1] + ".obj"), "w", newline="\n") as f: f.write("".join("v %.5f %.5f %.5f\n" % tuple(v[k:k + 3]) for k in range(0, len(v), 3)))
+        lines.append("  anim %s %d %s %s" % (clip, step, "loop" if loop else "once", " ".join(names)))
+    print("%s: %d animations" % (name, len(lines) - 1)); return lines + ["end"]
+
+
 def build_figures(root, out, disc):
     base, lines, shelf = os.path.join(out, "figures"), [], Figures(disc)
     for name, what in settings()["figures"].items():
         folder = os.path.join(base, "assets", "figures", name); os.makedirs(folder, exist_ok=True)
         if "boss" in what: lines += bosses.figure(folder, name, disc, write_png); continue                 # animated, with a detailed model from hires.py
-        if "shape" in what: lines += shapes.write(folder, name, what["shape"], write_png); continue        # our own models
-        shelf.surfaces, shelf.drawn, shelf.models = [], [], {}
-        for tri, s in shelf.model(what["model"]): shelf.drawn.append(([p for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, 0))
+        if "mario" in what: lines += mario_clips(root, folder, name, disc, what["clips"]); continue
+        if "bolts" in what: lines += bolts(folder, name, disc, what); continue
+        shelf.surfaces, shelf.drawn, shelf.models, shelf.choice = [], [], {}, what
+        for tri, s in shelf.model(what["model"]):
+            if s in what.get("without", ()): continue                               # layers that the original adds to the light, which here would only cover the others
+            shelf.drawn.append(([p for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, 0))
         if "flame" in what: lay_flame(shelf)
         shelf.bake()
         if "flame" in what:
@@ -834,7 +978,12 @@ def main():
             wanted |= {"StageData/%s/%sScenario.arc" % (g, g)} | {"StageData/%s.arc" % z for z in level.data["zone_list"]}
             wanted |= {"ObjectData/" + level.shelf.file(o["name"]) for o in level.ground + [o for o, _ in level.movers] + [o for _, _, found in level.machine for o in found]}
         wanted |= {"ObjectData/%s.arc" % f["model"] for f in settings()["figures"].values() if "model" in f} | {"ObjectData/%s.arc" % m for n, f in settings()["figures"].items() if "boss" in f for m in (bosses.BOSSES[n]["model"], *bosses.BOSSES[n].get("rider", ())[:1])}
+        wanted |= {"ObjectData/%s.arc" % n for n in ("OceanRing", "WaterWave", "FlagSurfing", "Mario", "MarioAnime", "Luigi", "BeeLuigi", "LuigiNPCLow", "LuigiNPCMiddle")}        # for hires.py and mario_clips()
+        wanted |= {"ParticleData/Effect.arc"}
+        wanted |= {"MovieData/%s.thp" % f for f in ("FinalBattle", "EpilogueA", "EndingA", "EndingB")}                  # for films.py
+        wanted |= {"AudioRes/Stream/SMG_staffroll_strm.ast", "LayoutData/StaffRollTitle.arc", "LayoutData/Font.arc", "ObjectData/StaffRollTexture.arc"}
         wanted.add("ObjectData/OtaKingLv2.arc")                                                    # for hires.py
+        wanted |= {"ObjectData/AstroDomeEntrance%s.arc" % n for n in ("Observatory", "Well", "Kitchen", "BedRoom", "Machine", "Tower")}      # for entrances.py
         for path in sorted(wanted):
             full = os.path.join(disc, path)
             if os.path.exists(full): print("%s  %s" % (hashlib.sha256(open(full, "rb").read()).hexdigest(), path))

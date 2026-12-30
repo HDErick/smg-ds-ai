@@ -115,7 +115,7 @@ static void enemy_group_think(Actor* a){
             Actor* b = actor_spawn(OBJ_KURIBO, v3_add(a->position, v3_add(v3_scale14(way, n > 1 ? FX(260) : 0), v3_scale14(a->up, FX(60)))), a->up, way);
             if(!b) continue;
             kuribo_init(b, NULL);
-            b->args[7] = (int16_t)(1000 + actor_index(a));
+            b->args[3] = (int16_t)(1000 + actor_index(a));
         }
         a->value = 1;
         return;
@@ -123,7 +123,7 @@ static void enemy_group_think(Actor* a){
     int left = 0;
     for(int i = 0; i < g_game.actor_count; i++){
         Actor* b = &g_game.actors[i];
-        if(!b->active || b->type != OBJ_KURIBO || b->args[7] != 1000 + actor_index(a)) continue;
+        if(!b->active || b->type != OBJ_KURIBO || b->args[3] != 1000 + actor_index(a)) continue;
         left++;
         if(group_is_chief(a)){ b->figure.scale = V3(150, 150, 150); b->radius = FX(150); }
     }

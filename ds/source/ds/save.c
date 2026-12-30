@@ -3,11 +3,17 @@
 #include <fat.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <sys/iosupport.h>
 #include "ds.h"
 
+#ifdef TEST_MENU                          // the ROM for trying levels leaves the real progress alone
+#define SAVE_NAME "fat:/smg-ds-test.sav"
+#define SAVE_NEW  "fat:/smg-ds-test.new"
+#else
 #define SAVE_NAME "fat:/smg-ds.sav"
 #define SAVE_NEW  "fat:/smg-ds.new"
+#endif
 #define SAVE_VERSION 2
 typedef struct { char magic[4]; u16 version, each; u8 files, last, pad[2]; DsSave data[SAVE_FILES]; u32 sum; } File;
 typedef struct { char magic[4]; u32 bytes, stars[8]; s32 total, lives, star_bits, coins; u32 sum; } FirstFile;    // version 1: one game
@@ -85,13 +91,35 @@ bool save_init(void) {
 }
 bool save_ready(void) { return g_ready; }
 bool save_newer(void) { return g_newer; }
+int save_stars(const DsSave* s) { int n = 0; for (u32 i = 0; i < sizeof s->stars; i++) n += __builtin_popcount(s->stars[i]); return n; }
+int save_crowns(const DsSave* s) { return save_stars(s) >= 120 ? 2 : s->stars[SAVE_LAST_GALAXY] & 1; }
 const DsSave* save_file(int file) { return &g_file.data[file]; }
 int save_last(void) { return g_file.last; }
 void save_play(int file) { g_moved = file != g_file.last; g_file.last = file; }
 
+#ifdef TEST_MENU
+bool save_text_read(const char* name, char* text, uint32_t size) {
+    text[0] = 0;
+    if (FindDevice("fat:") < 0) return false;
+    FILE* file = fopen(name, "rb");
+    if (file) { text[fread(text, 1, size - 1, file)] = 0; fclose(file); }
+    return true;
+}
+bool save_text_write(const char* name, const char* text) {
+    FILE* file = FindDevice("fat:") < 0 ? NULL : fopen(name, "wb");
+    bool good = file && fwrite(text, 1, strlen(text), file) == strlen(text);
+    return file && !fclose(file) && good;
+}
+#endif
+
 void save_store(int index, const DsSave* data) {
-    if (!g_moved && !memcmp(data, &g_file.data[index], sizeof *data)) return;
-    g_file.data[index] = *data; g_moved = false;           // without a card it lasts until the DS is switched off
+    DsSave now = *data; const DsSave* old = &g_file.data[index];
+    memcpy(&now.year, &old->year, 5);
+    if (!g_moved && !memcmp(&now, old, sizeof now)) return;
+    time_t clock = time(NULL); const struct tm* t = localtime(&clock);
+    if (now.used && t && t->tm_year >= 100) { now.year = t->tm_year - 100; now.month = t->tm_mon + 1; now.day = t->tm_mday; now.hour = t->tm_hour; now.minute = t->tm_min; }
+    if (!now.used) memset(&now, 0, sizeof now);
+    g_file.data[index] = now; g_moved = false;           // without a card it lasts until the DS is switched off
     if (!g_ready) return;
     memcpy(g_file.magic, "SMGS", 4);
     g_file.version = SAVE_VERSION; g_file.each = sizeof(DsSave); g_file.files = SAVE_FILES;

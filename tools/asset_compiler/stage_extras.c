@@ -4,13 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 
-static char *g_type_names[256];
+#define MAX_TYPES 512      // the DS version has more than 256 kinds
+static char *g_type_names[MAX_TYPES];
 static int g_type_count;
 
 void object_types_add(const char *name) {
     for (int i = 0; i < g_type_count; i++)
         if (!strcmp(g_type_names[i], name)) return;
-    if (g_type_count == 256) die("too many object types");
+    if (g_type_count == MAX_TYPES) die("too many object types");
     g_type_names[g_type_count++] = xstrdup(name);
 }
 

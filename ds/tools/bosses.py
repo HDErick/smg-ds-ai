@@ -13,17 +13,31 @@ SCALE = 0.004
 MOST = 224                    # the points that the engine unpacks at once
 
 # clips: name in the game, animation on the disc, frames from one pose to the next[, last frame].
-# The rest is for the detailed model, as in FITTED of hires.py.
+# The rest is for the detailed model, as in FITTED of hires.py. moves: the archive of the animations, if they are not in the model's.
+# face: the eyes are painted onto it, as for every Mario. mirror: materials that only reflect a picture around them, and which
+SPRING = dict(moves="MarioAnime", target=700, importance={1: 1.6, 5: 4.0, 6: 1.5, 7: 0.5}, face=5, mirror={7: "Env4"},
+              clips=[("hop", "hopperwaita", 4), ("hopb", "hopperwaitb", 4), ("go", "hopperruna", 3), ("gob", "hopperrunb", 3), ("high", "hopperjumpa", 4), ("highb", "hopperjumpb", 4), ("wall", "hopperwalljump", 4),
+                     ("dropstart", "hoppermariohipdropstart", 3), ("drop", "hoppermariohipdrop", 4), ("fall", "hopper", 4)],
+              pictures=[("MarioBody.0", 128, 64), ("MarioCap.0", 64, 32), ("MarioFace", 128, 64), ("MarioHair", 32, 32), ("Env4", 32, 32)])
+GHOST = dict(target=560, importance={0: 1.5, 1: 6.0}, pictures=[("MarioCap.0", 64, 32), ("TeresaMarioBody", 64, 64), ("TeresaMarioEye.0", 64, 64)], light=(1.1, 0),
+             clips=[("wait", "wait", 6), ("run", "run", 5), ("fly", "fly", 4), ("fall", "fall", 5), ("hit", "hit", 4), ("spin", "spin", 3), ("quick", "fallquicklystart", 4), ("change", "change", 4)])
 BOSSES = {
+    # The power-ups that change Mario's whole body. Spring: 0 body, 1 cap, 2 eyelids, 3 4 eyeballs, 5 face, 6 hair, 7 spring. Ghost: 0 cap, 1 eyes, 2 body
+    "mariospring": dict(SPRING, model="HopperMario"), "luigispring": dict(SPRING, model="HopperLuigi"),
+    "marioboo": dict(GHOST, model="TeresaMario"), "luigiboo": dict(GHOST, model="TeresaLuigi"),
     # 0 body, 1 eyeballs, 2 eyelids, 3 hair, 4 lips, 5 mouth and tongue, 6 rings and spikes on them, 7 8 9 shell, spikes, belly
     "bowser": dict(model="Koopa", target=860,
                    importance={1: 900.0, 2: 400.0, 4: 1.6, 5: 1.2, 0: 1.1, 6: 0.8},
-                   clips=[("wait", "wait", 8), ("walk", "walk", 5), ("run", "run", 4), ("roar", "demokoopapowerup", 7), ("leapstart", "jumpawaystart", 5), ("leap", "jumpaway", 8),
-                          ("jumpstart", "jumpstart", 5), ("jump", "jump", 6), ("land", "land", 5), ("dropstart", "hipdropjumpstart", 5), ("droprise", "hipdropjump", 6), ("drop", "hipdrop", 6),
-                          ("dropland", "hipdropland", 5), ("wavestart", "shockwavejumpstart", 5), ("wavejump", "shockwavejump", 6), ("waveland", "shockwaveland", 5),
-                          ("firestart", "attackfirestart", 6), ("fire", "attackfire", 5), ("tail", "attacktail", 5), ("rollstart", "attackrollstart", 5), ("roll", "attackroll", 50), ("rollend", "attackrollend", 6),
-                          ("burnstart", "damagetailrunfaststart", 5), ("burn", "damagetailrunfast", 4), ("burnend", "damagetailrunend", 6), ("spinstart", "spinstart", 4), ("spin", "spin", 4),
-                          ("spinend", "spinend", 4), ("down", "down", 5), ("downland", "downland", 6), ("recover", "recover", 6)],
+                   clips=[("wait", "wait", 4), ("walk", "walk", 2), ("run", "run", 2), ("roar", "demokoopapowerup", 3), ("leapstart", "jumpawaystart", 2), ("leap", "jumpaway", 4),
+                          ("jumpstart", "jumpstart", 2), ("jump", "jump", 3), ("land", "land", 2), ("dropstart", "hipdropjumpstart", 2), ("droprise", "hipdropjump", 3), ("drop", "hipdrop", 3),
+                          ("dropland", "hipdropland", 2), ("wavestart", "shockwavejumpstart", 2), ("wavejump", "shockwavejump", 3), ("waveland", "shockwaveland", 2),
+                          ("firestart", "attackfirestart", 3), ("fire", "attackfire", 2), ("tail", "attacktail", 2), ("rollstart", "attackrollstart", 2), ("roll", "attackroll", 50), ("rollend", "attackrollend", 3),
+                          ("burnstart", "damagetailrunfaststart", 2), ("burn", "damagetailrunfast", 2), ("burnend", "damagetailrunend", 3), ("spinstart", "spinstart", 2), ("spin", "spin", 2),
+                          ("spinend", "spinend", 2), ("down", "down", 2), ("downland", "downland", 3), ("recover", "recover", 3),
+                          ("guardface", "guardface", 3), ("guardbody", "guardbody", 3), ("leapland", "jumpawayland", 3), ("search", "search", 4), ("escapestart", "escaperunstart", 2),
+                          ("escapefly", "escaperunstartloop", 3), ("escapeland", "escaperunstartland", 2), ("escape", "escaperun", 2), ("escapeturn", "escapeturn", 3), ("escapeend", "escaperunend", 3),
+                          ("tailstart", "damagetailrunstart", 2), ("tailrun", "damagetailrun", 3), ("rollland", "attackrollland", 3), ("wavelast", "shockwavejump3rd", 3), ("jumpfast", "jumpfast", 3),
+                          ("jumpstartfast", "jumpstartfast", 2), ("landfast", "landfast", 2), ("firemini", "firemini", 3)],
                    pictures=[("KoopaBody", 128, 256), ("KoopaEyeBall", 32, 32), ("KoopaEyeLid.0", 32, 32), ("KoopaHair", 64, 64), ("KoopaLip", 32, 64), ("KoopaMouth", 32, 64), ("KoopaRing", 32, 32), ("KoopaShell", 64, 64)],
                    light=(1.25, 0), holes=(2,), bright=(1, 2), over=(1,)),
     # The airship with Bowser Jr. on deck: his materials count from 100, "ship+he" are the animations of both.
@@ -33,14 +47,20 @@ BOSSES = {
                      clips=[("wait", "wait+wait", 8), ("angry", "wait+waitangry", 8, 248), ("talk", "wait+talk", 6), ("damage", "damage+damage", 5), ("stumble", "wait+stumble", 5), ("recover", "wait+recovery", 5)],
                      pictures=[("kz_ki00", 64, 64), ("kz_ki01", 32, 32), ("kz_tetu00", 64, 64), ("kz_tetuA00", 32, 32), ("kz_kuppa", 128, 128), ("kz_tetu03", 64, 64), ("kz_tetu04", 64, 64), ("\uff4b\uff5a_KoopaPannel", 64, 64),
                                ("KoopaJr_Body", 128, 64), ("KoopaJr_Eye.0", 32, 32)], light=(1.25, 0), bright=(9,), over=(9,), leave=(104,), crumbs=(420, (4,)), even={5: 420, 10: 300}),
+    # The manta ray that Mario surfs on. 0 eyes, 1 body
+    "surfray": dict(model="SurfRay", target=700, importance={0: 30.0},
+                    clips=[("sleep", "firstwait", 8), ("wake", "firstwaitturn", 8), ("wait", "wait", 8), ("ready", "waitracestart", 9), ("run", "run", 6), ("dash", "rundash", 6), ("jump", "jump", 5),
+                           ("fall", "fall", 7), ("land", "land", 5), ("answer", "lectureanswer", 6), ("shaky", "lectureunbalance", 7)],
+                    pictures=[("SurfRayBody", 128, 128), ("SurfRayEye.0", 32, 32)], light=(1.25, 0), bright=(0,), over=(0,)),
 }
 
 
 class Skeleton:
     """A model with its animations. A pose is one matrix per joint, from the place at rest to the place in that frame"""
-    def __init__(self, dump, name, rider=None):
+    def __init__(self, dump, name, rider=None, moves=None):
         self.rider = Skeleton(dump, rider[0]) if rider else None; self.place = rider and [[float(i == k) for k in range(3)] + [float(rider[1][i])] for i in range(3)]
         arc = dump.arc("ObjectData/%s.arc" % name); self.files = {p.split("/")[-1].lower(): b for p, b in arc.files}
+        if moves: self.files.update({p.split("/")[-1].lower(): b for p, b in dump.arc("ObjectData/%s.arc" % moves).files if p.lower().endswith(".bck")})
         self.data = self.files[name.lower() + ".bdl"]; self.model = J.Model(self.data); self.rest = [J.mat_inv(m) for m in self.model.bind]; self.moves = {}
 
     def length(self, clip):
@@ -151,7 +171,7 @@ def moving(folder, name, disc, model, clips, scale):
 def figure(folder, name, disc, write_png):
     import hires as H
     from common import Dump
-    boss, skeleton = BOSSES[name], Skeleton(Dump(disc), BOSSES[name]["model"], BOSSES[name].get("rider")); mesh = skeleton.mesh(H); used = control(mesh, H)
+    boss, skeleton = BOSSES[name], Skeleton(Dump(disc), BOSSES[name]["model"], BOSSES[name].get("rider"), BOSSES[name].get("moves")); mesh = skeleton.mesh(H); used = control(mesh, H)
     number = {p: i + 1 for i, p in enumerate(used)}; full = len(mesh.faces)
     mesh.faces = [((used[k], 0), (used[k + 1], 0), (used[k + 2], 0)) for k in range(0, len(used) - 2, 3)]        # never drawn: the detailed model is
     def save(file, points, faces=()):

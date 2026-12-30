@@ -33,6 +33,7 @@ static void new_objects_reset(void){
     bowserjr_reset();
     megaleg_reset();
     rides_reset();
+    finds_reset();
     thwomps_reset();
 }
 
@@ -768,8 +769,26 @@ static void stones_figures(const CameraView* view){
 }
 
 // --- all together -----------------------------------------------------------------------------------------------------------
+#ifdef SHOW_FIGURES                      // test aid: {names,...}: these figures in rows of four before the camera, turning.
+static void show_figures(void){
+    static const uint8_t* const shown[] = {SHOW_FIGURES};
+    const Camera* c = &g_game.camera; v3 side = v3_cross14(c->front, c->up);
+    for(unsigned i = 0; i < sizeof shown / sizeof *shown; i++){
+        FigureHeader h; rom_read(&h, shown[i], sizeof h);
+        v3 at = v3_add(c->position, v3_add(v3_scale14(c->front, FX(1100)), v3_add(v3_scale14(side, FX(330) * ((int)(i % 4) * 2 - 3) / 2), v3_scale14(c->up, FX(330) - FX(330) * (int)(i / 4)))));
+        Figure* f = extra_figure(shown[i], at, c->up, v3_rotate_axis14(side, c->up, DEG(1) * (int)(g_game.tick % 360)));
+        if(!f) return;
+        fx s = fx_max(64 * 520 / fx_max(h.extent, 1), 1);
+        f->scale = V3(s, s, s); extra_figure_show(f);
+    }
+}
+#endif
 static void new_objects_figures(const CameraView* view){
     g_extras_n = 0;
+#ifdef SHOW_FIGURES
+    show_figures();
+#endif
+    fires_collect();
     notes_figures(view);
     beam_robot_figures(view);
     sparks_figures(view);
@@ -780,6 +799,7 @@ static void new_objects_figures(const CameraView* view){
     lava_reactor_figures(view);
     megaleg_figures(view);
     rides_figures(view);
+    finds_figures(view);
     moving_parts_figures(view);
     if(g_game.stage_index == STAGE_FREEZEFLAME) ice_blocks_figures(view);
     if(g_game.stage_index == STAGE_BEACHBOWL){
@@ -810,7 +830,11 @@ static void new_objects_solid(void){                          // what Mario can 
         switch_objects_tick();
     }
     moving_parts_tick();
+    thrown_tick();
+    hipdrop_target_update();
     dyncol_clear();
+    garden_solid(mario);
+    bowser_solid(mario);
     for(int i = 0; i < g_game.actor_count; i++){
         const Actor* a = &g_game.actors[i];
         if(!a->active || a->type != OBJ_TIMERCOINBLOCK) continue;
@@ -820,4 +844,5 @@ static void new_objects_solid(void){                          // what Mario can 
         actor_stage_scale(a, s);
         dyncol_add(&honey_colmeshes[HCOL_COINBLOCK], a->position, a->up, a->front, s, i, 0, mario, FX(600));
     }
+    mario_ride_find();
 }

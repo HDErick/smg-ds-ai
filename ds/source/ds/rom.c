@@ -1,4 +1,4 @@
-// Cartridge window: 64 MB of addresses backed by nitro:/rom.bin through a cache of 4 KB pages.
+// Cartridge window: 72 MB of addresses backed by nitro:/rom.bin through a cache of 4 KB pages.
 #include <nds.h>
 #include <filesystem.h>
 #include <malloc.h>
@@ -149,7 +149,7 @@ void rom_read(void* to, const void* from, u32 bytes) {
     while (bytes) {
         u32 n = PAGE_BYTES - (offset & (PAGE_BYTES - 1));
         if (n > bytes) n = bytes;
-        if (n == PAGE_BYTES && !((u32)out & 31) && !g_slot_of[offset >> PAGE_SHIFT]) fetch(out, offset);
+        if (n == PAGE_BYTES && !((u32)out & 31) && !g_slot_of[offset >> PAGE_SHIFT]) { snd_keep(); fetch(out, offset); }
         else memcpy(out, at(offset), n);
         out += n; offset += n; bytes -= n;
     }

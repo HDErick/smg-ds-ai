@@ -45,6 +45,9 @@ static void panel_lines(int x, int y, const char* text, const uint8_t colors[4])
 
 #include "game/progress.c"
 #include "ui/lower_menus.c"
+#ifdef TEST_MENU
+#include "ui/figure_page.c"
+#endif
 
 static const char* panel_controls(void){
     if(g_game.scene == SCENE_MISSION_SELECT) return "D-pad or stylus  Choose a star\nA or second tap  Start mission\nB  Back";
@@ -153,7 +156,11 @@ static void look_at(void){
             const StageObject* o = &g_game.stage.objects[i];
             if(o->type == want[0] && (!g_game.scenario || o->scenarios >> (g_game.scenario - 1) & 1) && !left--){ found = i; break; }
         }
-        if(found < 0) ds_die("object %d not found", want[0]);
+        if(found < 0){
+            int where = 0;
+            for(uint32_t i = 0; i < g_game.stage.header->object_count; i++) if(g_game.stage.objects[i].type == want[0]) where |= g_game.stage.objects[i].scenarios;
+            ds_die("object %d is only in missions %x", want[0], where);
+        }
     }
     const StageObject* o = &g_game.stage.objects[found];
     v3 at = V3(o->position[0], o->position[1], o->position[2]), up = v3_from_i16(o->up), front = v3_from_i16(o->front);
@@ -190,29 +197,114 @@ static void look_at_mario(void){
 }
 #endif
 
-int main(void){
-    ds_init();
-    ds_step("opening the game file");
-    rom_init();
+#ifdef LAP
+// Test aid: {first stage, count}: levels in turn, in each of them Mario stands at 10 objects for 40 frames. Per level on the lower screen:
+// number, late pictures of 400, average and longest time for one (1/10 ms), most polygons
+int siprintf(char* text, const char* format, ...);
+static const char* lap(uint32_t frame, uint32_t ticks, bool loaded){
+    extern uint32_t g_stat_polys, g_stat_verts;
+    static const int range[] = {LAP};
+    static char text[600];
+    static uint32_t begun, all, longest, late, polys;
+    static int n = -1, length, at;
+    if(n < 0 || frame - begun >= 420){
+        if(n >= 0) length += siprintf(text + length, "%d: %lu %lu %lu %lu%s", range[0] + n, late, all / 400 / 3351, longest / 3351, polys, n & 1 ? "\n" : "   ");
+        if(++n > range[1]) n = range[1] + 1;
+        begun = frame; all = longest = late = polys = 0;
+        if(n < range[1]){
+            game_load_stage(range[0] + n, 0, 1);
+            scenario_intro_end();
+            g_game.scene = SCENE_PLAY;
+            at = 0;
+        }
+        return text;
+    }
+    if(n >= range[1]) return NULL;
+    g_game.player.health = 3;
+    if((frame - begun) % 40 == 19){
+        const StageObject* o = &g_game.stage.objects[at = (at + 7) % g_game.stage.header->object_count];
+        mario_reset(V3(o->position[0], o->position[1], o->position[2]), v3_from_i16(o->up), v3_from_i16(o->front));
+        camera_snap_behind(&g_game.camera, &g_game.player);
+        camera_galaxy_snap();
+    }
+    if(!loaded && frame - begun >= 20){
+        all += ticks;
+        if(ticks > longest) longest = ticks;
+        if(ticks > 16400 * 33.514f) late++;
+        if(g_stat_polys > polys) polys = g_stat_polys;
+    }
+    return NULL;
+}
+#endif
+
+// Tests go right into a level, unless they are about the title
+#if (defined AUTOTEST || defined BOSS_BOT || defined TEST_OPEN || defined TEST_TICK || defined LOOK_AT || defined LOOK_MARIO || defined HOP || defined TOUR || defined LAP || \
+     defined SWEEP) && !defined FROM_TITLE
+#define NO_TITLE
+#endif
+
+// The title and the choice of a file have the whole machine to themselves: menu.c. Afterwards everything is as after a start.
+static void play_from_title(bool again){
+    int file = menu_run();
+    screen_back();
     ds_step("3D hardware");
     gx_init();
     ds_step("detailed models");
     gx_models_load();
-    ds_step("saved game");
+    ds_step("first level");
+    if(again){
+        hud_init();
+        game_load_stage(STAGE_OBSERVATORY, 0, 0);
+    } else game_init();
+    g_game.scene = SCENE_PLAY;
+    g_game.scene_timer = 0;
+    g_game.stage_tick = 0;
+    save_play(file);
+    progress_open(file);
+    progress_store();
+}
+static void back_to_title(void){
+    if(g_save_index >= 0) progress_close();
+    audio_stop_music();
+    audio_stop_sub_music();
+    audio_stop_effects();
+    gx_stage_drop();
+    gx_meshes_drop();
+    level_free_all();          // a large level leaves no room for the title; the Observatory is loaded anew afterwards
+    gx_local_model(g_local_figure = NULL);
+    while(rom_cache_shrink()) {}
+    play_from_title(true);
+    g_frame_had_load = true;
+}
+
+int main(void){
+    ds_init();
+    ds_step("opening the game file");
+    rom_init();
+    ds_step("saved games");
     save_init();
+#ifndef NO_TITLE
+    play_from_title(false);
+#else
+    ds_step("3D hardware");
+    gx_init();
+    ds_step("detailed models");
+    gx_models_load();
     ds_step("first level");
     game_init();
     ds_step("progress");
-    progress_open(save_last());         // the title already shows its Observatory
+    progress_open(save_last());
+    g_save_index = -1;
+#ifdef AUTOTEST
+    g_save_index = save_last();
+#endif
+#endif
     if(FIRST_STAGE != STAGE_OBSERVATORY) game_load_stage(FIRST_STAGE, 0, FIRST_MISSION);
 
 #ifdef BOSS_BOT
     boss_bot_open();
 #elif defined TEST_OPEN
     TEST_OPEN;
-#elif !defined AUTOTEST || defined FROM_TITLE
-    g_game.scene = SCENE_TITLE;
-    g_save_index = -1;
 #endif
 
     fx dt = FXC(1.0f / 60.0f);
@@ -233,6 +325,7 @@ int main(void){
 #endif
 #endif
         game_update_frame(dt, keys);
+        if(g_game.scene == SCENE_TITLE) back_to_title();
         progress_tick();
 #if defined SAMPLE && !defined SAMPLE_DRAW
         ds_sample(false);
@@ -266,6 +359,12 @@ int main(void){
                 g_game.stars_total = tour[0] + n % tour[1];
             }
         }
+#endif
+#ifdef LAP
+        static const char* lapped;
+        static uint32_t lap_ticks;
+        static bool lap_loaded;
+        if(frame >= 120) lapped = lap(frame, lap_ticks, lap_loaded);
 #endif
 #ifdef SWEEP
         {   // test aid: {first, count}: every mission of every level in turn, a second each
@@ -339,8 +438,16 @@ int main(void){
         void ds_stats_slow(uint32_t logic, uint32_t draw);
         if(!g_frame_had_load) ds_stats_slow(t1 - t0, t2 - t1);
 #endif
+        bool had_load = g_frame_had_load;
+        (void)had_load;
         g_frame_had_load = false;
         report = ds_stats(t1 - t0, t2 - t1, t3 - t0, TEST_WATCH);
+#ifdef LAP
+        report = lapped;
+        lapped = NULL;
+        lap_ticks = t2 - t0;
+        lap_loaded = had_load;
+#endif
 #ifdef SAMPLE
         const char* ds_sample_report(void);
         static const char* samples;

@@ -1,7 +1,5 @@
-"""Original models of the DS version: the ride, the ball and the bubble. They are made here from turned outlines, boxes
-and rings and use nothing from the disc. galaxy.py --figures writes them for figures with a "shape" in galaxies.json.
-Units as in the levels (a jump is about 300), y is up, z is ahead.
-usage: shapes.py     lists the shapes with their size"""
+"""Shapes that the disc only describes by a path: the rails that the star ball rolls along. They are made here from boxes and rings.
+Units as in the levels (a jump is about 300), y is up, z is ahead."""
 import math, os, struct, zlib
 
 SHADES, COLOURS = 8, 8                    # the picture of a figure: a column per colour, a row per shade, 4 x 4 dots each
@@ -81,62 +79,7 @@ class Shape:
 def ball(radius, steps, squash=1.0): return [(radius * math.sin(math.pi * k / steps), -radius * squash * math.cos(math.pi * k / steps)) for k in range(steps + 1)]
 
 
-# --- the three rides -------------------------------------------------------------------------------------------------------
-def skimmer():
-    """The skimmer: a reed raft with outriggers and a striped sail fin"""
-    s = Shape((214, 176, 104), (56, 150, 160), (246, 240, 224), (226, 104, 72))
-    s.box((0, 0, 0), (90, 16, 190), 0, 0.92).box((0, 6, 215), (60, 14, 40), 3, 0.6)
-    for x in (-150, 150): s.turned([(0, -34), (30, -20), (30, 14), (0, 28)], 6, [1, 1, 2], (x, 0, 60)).turned([(0, -34), (30, -20), (30, 14), (0, 28)], 6, [1, 1, 2], (x, 0, -80)).box((x, 0, -10), (22, 18, 90), 1)
-    s.box((0, 12, 60), (150, 8, 14), 0).box((0, 12, -80), (150, 8, 14), 0)
-    return s.sheet([(0, 16, -80), (0, 16, -200), (0, 190, -190)], 3).sheet([(0, 16, -80), (0, 190, -190), (0, 120, -90)], 2)
-
-
-def rollglobe():
-    """The globe: a patchwork ball"""
-    return Shape((236, 232, 214), (72, 140, 196), (238, 158, 70), (96, 176, 120)).turned(ball(150, 8), 12, [1, (0, 0, 2), (0, 2, 0), (3, 0, 0), (0, 0, 3), (0, 2, 0), (2, 0, 0), 1])
-
-
-def driftpearl():
-    """The drift pearl: only its rims are solid, so that Mario is seen inside"""
-    s = Shape((190, 236, 255), (255, 255, 255), (150, 190, 250)); s.hoop(170, 6, 14, (0, 1))
-    for k in range(2):                    # two more, upright and at right angles
-        for f, c, l in Shape(*s.colours).hoop(170, 6, 14, (2, 0)).faces: s.faces.append(([(p[0], p[2], -p[1]) if k else (p[1], p[0], -p[2]) for p in f], c, l))
-    return s
-
-
-# --- places: these stand in the level itself, at "own" in galaxies.json --------------------------------------------------------
-COURSE_POINTS, COURSE_HALF = 96, 420      # samples of a course, half its width (RIDE_HALF in rides.c)
-COURSES = {                               # knots of a closed curve around the origin: x, height, z
-    "ripple": [(0, 0, -5200), (3600, 300, -4700), (6100, 900, -1900), (5200, 500, 1500), (2300, -100, 2300), (900, 300, 4900), (-2200, 900, 5600), (-4700, 1300, 3300),
-               (-3300, 700, 500), (-5600, 100, -1700), (-3500, -200, -4600)],
-    "corkwave": [(0, 0, -4600), (4300, 700, -5200), (6300, 1500, -2300), (3300, 1900, -500), (5400, 1300, 2400), (3000, 400, 5200), (-700, 0, 3600), (-3400, 800, 5400), (-6200, 1600, 2700),
-                 (-3700, 1000, 200), (-6000, 300, -2500), (-3300, -100, -5000)]}
-
-
-def course(name):
-    knots = COURSES[name]; n = len(knots); out = []
-    for i in range(COURSE_POINTS):
-        t = i * n / COURSE_POINTS; k = int(t); f = t - k; a, b, c, d = (knots[(k + j) % n] for j in (-1, 0, 1, 2))
-        out.append(tuple(0.5 * (2 * y + (z - x) * f + (2 * x - 5 * y + 4 * z - w) * f * f + (3 * y - x - 3 * z + w) * f ** 3) for x, y, z, w in zip(a, b, c, d)))
-    return out
-
-
-def waterway(name):
-    """The course as a band of water with foam at its edges"""
-    s = Shape((52, 140, 206), (70, 164, 220), (236, 248, 255), (30, 96, 160)); at = course(name); rows = []
-    for i, p in enumerate(at):
-        q, r = at[i - 1], at[(i + 1) % len(at)]; side = unit((r[2] - q[2], 0, q[0] - r[0]))
-        rows.append([tuple(p[k] + side[k] * w + (0, drop, 0)[k] for k in range(3)) for w, drop in ((-COURSE_HALF - 70, -90), (-COURSE_HALF, 0), (0, -12), (COURSE_HALF, 0), (COURSE_HALF + 70, -90))])
-    for i, a in enumerate(rows):
-        b = rows[(i + 1) % len(rows)]
-        for k, c in enumerate((2, i % 2, 1 - i % 2, 2)):
-            for up in (-900, 900): s.face([a[k], a[k + 1], b[k + 1], b[k]], c if up < 0 else 3, (at[i][0], at[i][1] + up, at[i][2]))
-    return s
-
-
-PLACES = {name: (lambda n=name: waterway(n)) for name in COURSES}
-
-
+# --- this one stands in the level itself ----------------------------------------------------------------------------------------
 def track(path):
     """Two rails below a path that a rolling ball follows (rides.c)"""
     s = Shape((222, 166, 60), (150, 104, 40), (240, 214, 130), (96, 104, 124)); rows = []
@@ -157,38 +100,5 @@ class OwnSurface:
     def light(self, colour): return (1.0, 1.0, 1.0)
 
 
-def place(name, at):
-    """(surface, [(points, texture coordinates)]) in the level"""
-    return stand(PLACES[name](), at)
-
-
 def stand(s, at=(0, 0, 0)):
     return OwnSurface(s), [([tuple(v + w for v, w in zip(p, at)) for p in t], [((c * 4 + 2) / 32, 1 - (l * 4 + 2) / 32)] * 3) for t, c, l in s.faces]
-
-
-SHAPES = {f.__name__: f for f in (skimmer, rollglobe, driftpearl)}
-
-
-def write(folder, name, shape, write_png, scale=0.004):
-    """<name>.obj, its .mtl and its picture. Returns the lines for the asset compiler"""
-    s = SHAPES[shape](); os.makedirs(folder, exist_ok=True); numbers, out = {}, ["mtllib %s.mtl" % name]
-    if len(s.points()) > 384: raise SystemExit("%s has %d points, a figure may have 384" % (shape, len(s.points())))
-    for c in range(COLOURS):
-        for l in range(SHADES): out.append("vt %.5f %.5f" % ((c * 4 + 2) / 32, 1 - (l * 4 + 2) / 32))
-    out.append("usemtl %s_own" % name)
-    for t, c, l in s.faces:
-        row = []
-        for p in t[::-1]:                                                             # the engine's figures run the other way round
-            key = tuple(round(v * scale, 5) for v in p)
-            if key not in numbers: numbers[key] = len(numbers) + 1; out.append("v %.5f %.5f %.5f" % key)
-            row.append("%d/%d" % (numbers[key], c * SHADES + l + 1))
-        if len({r.split("/")[0] for r in row}) == 3: out.append("f " + " ".join(row))
-    with open(os.path.join(folder, name + ".obj"), "w", newline="\n") as f: f.write("\n".join(out) + "\n")
-    with open(os.path.join(folder, name + ".mtl"), "w", newline="\n") as f: f.write("newmtl %s_own\n\tmap_Kd %s_own.png\n" % (name, name))
-    write_png(os.path.join(folder, name + "_own.png"), 32, 32, s.picture())
-    return ["figure %s %s.obj 0.2 0.4" % (name, name), "end"]
-
-
-if __name__ == "__main__":
-    for name, make in {**SHAPES, **PLACES}.items():
-        s = make(); p = s.points(); print("%-12s %3d triangles, %3d points, %s" % (name, len(s.faces), len(p), " x ".join("%d" % (max(q[k] for q in p) - min(q[k] for q in p)) for k in range(3))))

@@ -110,13 +110,18 @@ static void stage_load_model(const StageHeader* header){
         {figure_rosetta, "rosetta", OBJ_ROSETTA}, {figure_dinopackun, "dinopackun", OBJ_DINOPACKUN}, {figure_otaking, "otaking", OBJ_OTAKING},
         {figure_stinkbugparent, "stinkbugparent", OBJ_STINKBUGPARENT}, {figure_bossstinkbug, "bossstinkbug", OBJ_BOSSSTINKBUG},
         {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_bosskameck, "bosskameck", OBJ_BOSSKAMECK2},
-        {figure_bowser, "bowser", OBJ_BOWSER}, {figure_bowserjr, "bowserjr", OBJ_BOWSERJR}};
+        {figure_bowser, "bowser", OBJ_BOWSER}, {figure_bowserjr, "bowserjr", OBJ_BOWSERJR}, {figure_surfray, "surfray", OBJ_SURFRAY},
+        {figure_marioboo, "marioboo", OBJ_BOOMUSHROOM}, {figure_mariospring, "mariospring", OBJ_SPRINGMUSHROOM}};
     const StageObject* objects = (const StageObject*)((const uint8_t*)header + header->objects);
+    bool ring = false;
+    for(uint32_t i = 0; i < header->object_count; i++) ring |= objects[i].type == OBJ_SURFRAY;
+    gx_ring_load(ring);
     for(unsigned k = 0; k < sizeof models / sizeof *models; k++)
         for(uint32_t i = 0; i < header->object_count; i++)
             if(objects[i].type == models[k].type && (!g_game.scenario || objects[i].scenarios >> (g_game.scenario - 1) & 1)){
-                gx_local_model(models[k].type == OBJ_OTAKING && g_game.stage_index == STAGE_LAVAREACTOR ? "otakinglv2" : models[k].name);
-                g_local_figure = models[k].figure;
+                bool boo = models[k].type == OBJ_BOOMUSHROOM, spring = models[k].type == OBJ_SPRINGMUSHROOM;
+                gx_local_model(models[k].type == OBJ_OTAKING && g_game.stage_index == STAGE_LAVAREACTOR ? "otakinglv2" : g_luigi && boo ? "luigiboo" : g_luigi && spring ? "luigispring" : models[k].name);
+                g_local_figure = g_luigi && boo ? figure_luigiboo : g_luigi && spring ? figure_luigispring : models[k].figure;
                 return;
             }
 }
@@ -124,6 +129,8 @@ static void stage_load_model(const StageHeader* header){
 static void stage_load_blob(Stage* stage, const uint8_t* blob){
     level_free_all();
     gx_local_model(g_local_figure = NULL);
+    gx_stage_drop();
+    gx_meshes_drop();
     while(rom_cache_shrink()) {}           // all of it: rom_cache_grow measures anew what this level leaves over
     gx_stage_load(g_game.stage_index);     // the largest block first, while the heap is empty
     const StageHeader* header = stage_pin(blob, true);

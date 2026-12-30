@@ -72,15 +72,18 @@ static bool scene_figure_may_load(const Figure* figure){
 }
 
 #ifdef GALLERY
-// Test aid: {first page}: the figures that have a rounder version, six a page, a second and a half each: the game's on the left, the new one next to it
+#ifndef GALLERY_HOLD
+#define GALLERY_HOLD 90             // ticks each page stays
+#endif
+// Test aid: {first page}: the figures that have a rounder version, six a page, a second and a half each: the game's on the left, the new one next to it, then its simpler version
 extern const uint32_t object_table_n;
-extern const struct { const uint8_t *figure, *object; } object_table[];
+extern const struct { const uint8_t *figure, *object, *middle; uint32_t texels; } object_table[];
 static void gallery_draw(uint8_t* framebuffer, const Camera* c, const CameraView* view){
     static uint32_t frames;
-    uint32_t page = GALLERY + frames++ / 90;
+    uint32_t page = GALLERY + frames++ / GALLERY_HOLD;
     v3 right = v3_cross14(c->front, c->up);
     for(uint32_t i = 0; i < 6 && page * 6 + i < object_table_n; i++)
-        for(int side = 0; side < 2; side++){
+        for(int side = 0; side < 3; side++){
             static Figure f;
             FigureHeader h;
             figure_init(&f, object_table[page * 6 + i].figure);
@@ -97,12 +100,12 @@ static void gallery_draw(uint8_t* framebuffer, const Camera* c, const CameraView
                 for(int a = 0; a < 2; a++) most = fx_max(most, fx_abs(p[k][a]) * 2);
             }
             most = fx_max(most, high - low); middle = (high + low) / 2;
-            fx scale = 115 * FX_ONE / most;
+            fx scale = 80 * FX_ONE / most;
             f.scale = V3(scale, scale, scale);
             f.use_basis = true;
             f.basis_up = c->up;
             f.basis_front = v3_direction14(v3_sub(v3_scale14(right, 6000), v3_scale14(c->front, 14000)), c->front);
-            f.position = v3_add(c->position, v3_add(v3_scale14(c->front, 480), v3_add(v3_scale14(right, -250 + (int)(i % 3) * 200 + side * 98),
+            f.position = v3_add(c->position, v3_add(v3_scale14(c->front, 480), v3_add(v3_scale14(right, -275 + (int)(i % 3) * 207 + side * 67),
                                                                                        v3_scale14(c->up, (i < 3 ? 95 : -95) - fx_mul(middle, scale)))));
             figure_update_transform(&f);
             g_gallery_new = side;
@@ -141,9 +144,13 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
     fx reach = mode->figure_depth * gx_reach() >> 8;
     if(megaleg_camera_on()) reach = fx_max(reach, 4 * FX(14000));                   // it is as tall as others are far away
     scene_loading_frame();
+    scene_draw_stage(false);
+    if(g_has_far_stage) scene_draw_stage(true);
+    gx_ground_first();
     STAT(1);
     for(int i = 0; i < game->figure_count; i++){
         Figure* figure = game->figures[i];
+        if(extra_figure_is(figure) && gx_crowded()) continue;                       // the last flames of many
         if(figure != &game->player.figure){
             v3 at = xform_point(&view.to_screen, v3_add(figure->position, V3(0, 0, FXC(0.4f))));
             if((((view_clip_mask(at) & CLIP_SIDES) && !scene_figure_view_bounds(figure, &view)) ||
@@ -155,9 +162,8 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
         if(figure->has_shadow) draw_shadow(figure, &view);
         scene_draw_figure(framebuffer, figure, &view);
     }
+    fires_show(&view);
     STAT(2);
-    scene_draw_stage(false);
-    if(g_has_far_stage) scene_draw_stage(true);
     oceanbowl_queue(&view);
     rides_skins(&view);
     bowser_glass(&view);
