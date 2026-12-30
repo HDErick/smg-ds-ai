@@ -1,5 +1,10 @@
 # SMG DS
 
+> [!WARNING]
+> **This project is not anywhere near finished.** Large parts of the game are missing or incomplete, and there are known bugs,
+> including missions that cannot be played yet. **Please don't build it unless you know what you are doing**: the build is long,
+> needs several toolchains, and can break from one change to the next. What works and what doesn't is in [ds/ROADMAP.md](ds/ROADMAP.md).
+
 A native **Nintendo DS** port of [smg-gba](https://github.com/TobiasFriedly/smg-gba), the GBA version of Super Mario Galaxy.
 It targets a **regular DS** (4 MB of memory), not only the DSi.
 
@@ -22,7 +27,8 @@ The DS port was written with an AI assistant (Claude), hence the name.
 
 ## Status
 
-- Every level loads and runs in **melonDS 1.1 in DS mode**. It also **runs on a real DS**
+- **Early and unfinished**: a work in progress, not a playable release.
+- Every level that is in so far loads in **melonDS 1.1 in DS mode**, which does not mean that it can be finished. It also **runs on a real DS**
   from a flashcart (one tried so far). If the game stops, the lower screen shows where; a photo of that helps.
 - Not every level and boss has been played through.
 - Details, known problems and test options: [ds/ROADMAP.md](ds/ROADMAP.md)
