@@ -4,6 +4,7 @@ A boss is animated as a set of points, like every figure of the game: some 200 p
 by the original's skeleton in every few frames of every animation. What is drawn is a detailed model that follows those points
 (animated() in hires.py)."""
 import json, os, struct, sys
+import scenes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
@@ -26,7 +27,7 @@ BOSSES = {
     "mariospring": dict(SPRING, model="HopperMario"), "luigispring": dict(SPRING, model="HopperLuigi"),
     "marioboo": dict(GHOST, model="TeresaMario"), "luigiboo": dict(GHOST, model="TeresaLuigi"),
     # 0 body, 1 eyeballs, 2 eyelids, 3 hair, 4 lips, 5 mouth and tongue, 6 rings and spikes on them, 7 8 9 shell, spikes, belly
-    "bowser": dict(model="Koopa", target=860,
+    "bowser": dict(model="Koopa", target=1460,
                    importance={1: 900.0, 2: 400.0, 4: 1.6, 5: 1.2, 0: 1.1, 6: 0.8},
                    clips=[("wait", "wait", 4), ("walk", "walk", 2), ("run", "run", 2), ("roar", "demokoopapowerup", 3), ("leapstart", "jumpawaystart", 2), ("leap", "jumpaway", 4),
                           ("jumpstart", "jumpstart", 2), ("jump", "jump", 3), ("land", "land", 2), ("dropstart", "hipdropjumpstart", 2), ("droprise", "hipdropjump", 3), ("drop", "hipdrop", 3),
@@ -37,8 +38,8 @@ BOSSES = {
                           ("guardface", "guardface", 3), ("guardbody", "guardbody", 3), ("leapland", "jumpawayland", 3), ("search", "search", 4), ("escapestart", "escaperunstart", 2),
                           ("escapefly", "escaperunstartloop", 3), ("escapeland", "escaperunstartland", 2), ("escape", "escaperun", 2), ("escapeturn", "escapeturn", 3), ("escapeend", "escaperunend", 3),
                           ("tailstart", "damagetailrunstart", 2), ("tailrun", "damagetailrun", 3), ("rollland", "attackrollland", 3), ("wavelast", "shockwavejump3rd", 3), ("jumpfast", "jumpfast", 3),
-                          ("jumpstartfast", "jumpstartfast", 2), ("landfast", "landfast", 2), ("firemini", "firemini", 3)],
-                   pictures=[("KoopaBody", 128, 256), ("KoopaEyeBall", 32, 32), ("KoopaEyeLid.0", 32, 32), ("KoopaHair", 64, 64), ("KoopaLip", 32, 64), ("KoopaMouth", 32, 64), ("KoopaRing", 32, 32), ("KoopaShell", 64, 64)],
+                          ("jumpstartfast", "jumpstartfast", 2), ("landfast", "landfast", 2), ("firemini", "firemini", 3), ("meet", "demokoopavs1start", 3, 1359)],
+                   pictures=[("KoopaBody", 128, 256), ("KoopaEyeBall", 32, 32), ("KoopaEyeLid.0", 32, 32), ("KoopaHair", 64, 128), ("KoopaLip", 32, 64), ("KoopaMouth", 64, 64), ("KoopaRing", 32, 32), ("KoopaShell", 128, 64)],
                    light=(1.25, 0), holes=(2,), bright=(1, 2), over=(1,)),
     # The airship with Bowser Jr. on deck: his materials count from 100, "ship+he" are the animations of both.
     # Ship: 0 1 wood and mast, 2 rotor, 3 5 6 8 9 10 iron, 4 the face on the bow, 7 deck. He: 0 eyes, 1 body, 2 lids, 4 the mask he can wear
@@ -99,6 +100,8 @@ class Skeleton:
         if clip not in self.moves: self.moves[clip] = J.BCK(self.files[clip + ".bck"])
         b = self.moves[clip]; joints = self.model.joints
         world = self.model.world_matrices([b.sample(j, frame) if j < b.joint_count else (t.scale, t.rot, t.trans) for j, t in enumerate(joints)])
+        if clip in scenes.clips():                                             # it goes far: scenes.py says where to
+            away = scenes.place(self, clip, frame, False); world = [[row[:3] + [row[3] - d] for row, d in zip([list(r) for r in w], away)] + [list(r) for r in w[3:]] for w in world]
         return [J.mat_mul(w, r) for w, r in zip(world, self.rest)]
 
 

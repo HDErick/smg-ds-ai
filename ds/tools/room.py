@@ -13,7 +13,7 @@ LOCAL = {"observatory": ["rosetta"], "goodegg": ["dinopackun", "otaking"], "hone
          "ghostly": ["marioboo"], "sandspiral": ["marioboo"], "boneyard": ["marioboo"], "toytime": ["mariospring"], "matter": ["mariospring"]}      # Luigi's are as large
 RINGS, RING_TEXELS = ("loopdeeloop", "loopdeeswoop"), 0x7000      # levels with rings of water, and their pictures, right below the energy ball's
 SHARED_MOST = 0x12800                           # texels of the models that are always there
-LOCAL_MOST = {None: 0, "rosetta": 0xA000, "bowser": 0xC000, "bowserjr": 0xC000}      # others: 0x6000
+LOCAL_MOST = {None: 0, "rosetta": 0xA000, "bowser": 0xF000, "bowserjr": 0xC000}      # others: 0x6000
 
 
 def local_most(name): return max([LOCAL_MOST.get(m, 0x6000) for m in LOCAL.get(name, [None])]) + RING_TEXELS * (name in RINGS)

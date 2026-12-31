@@ -658,7 +658,7 @@ def paint_and_write(name, this, mesh, used, links, sources, files):
     for i, look in sorted({(image_of[f[0][1]], only.get(f[0][1], -1)) for f in mesh.faces}):
         groups.append(([words[i] if look in (-1, k) else HIDE for k in range(looks)],
                        strips([tuple(corner(c) for c in f) for f in mesh.faces if (image_of[f[0][1]], only.get(f[0][1], -1)) == (i, look)])))
-    if len(used) > 480 or sources > 256: sys.exit("%s: too many points" % name)
+    if len(used) > (832 if name == "bowser" else 480) or sources > 256: sys.exit("%s: too many points" % name)
     blob = b"".join(struct.pack("<%dI" % LINKS, *((w & 0xFFFF) << 16 | i * 8 for i, w in l)) for l in links)
     write(name, [None] * len(used), blob, sources, groups, texels, struct.pack("<256H", *([0] + [rgb15([x / 255 for x in c]) for c in palette] + [0] * (255 - len(palette)))), looks)
 

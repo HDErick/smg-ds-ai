@@ -1,13 +1,13 @@
 // Bowser, in domes 2 and 4 and in the Galaxy Reactor. His model, animations, sounds and music come from the disc (tools/bosses.py, sounds.py,
-// music.py); how he fights follows the original state by state, with its speeds and times. On the platform he roars and leaps to his planet, and
-// Mario is flung after him. There he makes waves, breathes fire, spins (dome 4) and drops onto Mario. When he comes down on one of the six blue lenses,
+// music.py); how he fights follows the original state by state, with its speeds and times. The first time (dome 2) they meet in the original's scene
+// (scenes.c), after which both fall to his planet; in dome 4 he roars and leaps there, and Mario is flung after him. There he makes waves, breathes fire, spins (dome 4) and drops onto Mario. When he comes down on one of the six blue lenses,
 // which lie where the metal straps cross, it breaks and he burns in the lava below; the lens closes again after three seconds. He flees with a burnt
 // tail: a spin at the tail sends him sliding on his back, another one is a hit. Three hits. The glass between the straps bears him. The round lids in
 // it hold a coin or star bits for whoever lures him there. What is fire sets Mario alight, as lava does.
 // The last fight goes over three planets, two hits on each; after them he leaps to the next one, and Mario is drawn along. On the first he
 // rolls in a boulder: a spin at the head that sticks out stops him. On the second the rubbery bulbs that Mario punches at him do. The third
 // has glass and lava again. Whoever loses starts at the foot of the stairs, but keeps the planets behind him.
-enum { BOWSER_AWAY = 64, BOWSER_ROAR, BOWSER_LEAPSTART, BOWSER_LEAP, BOWSER_FALLS, BOWSER_LANDS,
+enum { BOWSER_AWAY = 64, BOWSER_MEET, BOWSER_ROAR, BOWSER_LEAPSTART, BOWSER_LEAP, BOWSER_FALLS, BOWSER_LANDS,
        BOWSER_WANDER, BOWSER_SEARCH, BOWSER_FIND, BOWSER_CHASE, BOWSER_GUARD,
        BOWSER_AWAYSTART, BOWSER_AWAYJUMP, BOWSER_AWAYLAND,
        BOWSER_WAVESTART, BOWSER_WAVEJUMP, BOWSER_WAVELAND,
@@ -22,6 +22,7 @@ enum { BOWSER_AWAY = 64, BOWSER_ROAR, BOWSER_LEAPSTART, BOWSER_LEAP, BOWSER_FALL
 #define BOWSER_ROCK_BALL FX(270)          // middle of the boulder above the ground, and of the shell
 #define BOWSER_SHELL_BALL FX(235)
 #define BOWSER_GROUND FX(1250)            // radius of the planet
+#define BOWSER_MEETS FX(5000)              // so far below its middle is the platform of the first fight
 #define BOWSER_PLATES 6                    // blue lenses, at the ends of the three axes of the planet
 #define BOWSER_LIDS 8                      // at the corners of a cube, in the middle of the glass
 #define BOWSER_LENS_TICKS 180
@@ -40,6 +41,7 @@ static EWRAM_BSS struct {
     uint8_t lids;                         // a bit for each that is gone
     int16_t escape, last_tick, last_anim; // ticks that he has fled; what sounds have been heard up to
     uint8_t planet, count, steps, floor;  // planet: of the last fight, counted from 0; count: of jumps, shots and the like; floor: how low his middle comes
+    bool enters;                          // he falls from the platform to the planet
     bool begun, hurt_him, finish;         // begun: the first great attack is over; hurt_him: with this attack; finish: his last dash
     struct { v3 from; int16_t age; } wave[BOWSER_WAVES];       // age: ticks, 0 = none
     struct { v3 up, way; int16_t left, age, speed, bends; } flame[BOWSER_FLAMES];
@@ -389,6 +391,25 @@ static void bowser_battle(Actor* a){                           // the first atta
     else if(bowser_angry(a)) bowser_fires(a, true);
     else bowser_waves(a);
 }
+// After the scene on the platform: both fall to the planet above it, from the places that the original gives them
+static void bowser_enter(Actor* a){
+    v3 middle = g_bowser.middle, at = V3(middle.x, middle.y, middle.z - BOWSER_MEETS);
+    v3 mario = v3_add(at, V3(0, FX(1000), FX(500)));
+    v3 from = v3_sub(v3_add(at, V3(0, -FX(1400), FX(1400))), middle);
+    scene_fall(a, mario, V3(0, -N14_ONE, 0), v3_add(at, V3(-FX(100), FX(1500), FX(300))), middle, BOWSER_GROUND + FX(60));
+    audio_play_music(MUSIC_BOSS_KOOPA);
+    audio_music_state(1, 0);
+    a->up = v3_direction14(from, V3(0, 0, -N14_ONE));
+    a->front = v3_tangent14(v3_sub(mario, middle), a->up, V3(0, N14_ONE, 0));
+    bowser_stand();
+    g_bowser.lift = v3_length_exact(from) - BOWSER_GROUND;
+    g_bowser.high = g_bowser.lift << 8;
+    g_bowser.rise = 0;
+    g_bowser.enters = true;
+    actor_set_state(a, BOWSER_FALLS, ANIM_BOWSER_LEAP);
+    bowser_place(a);
+}
+
 static void bowser_away(Actor* a){                             // Mario is hurt: he gives him room
     g_bowser.hurt_him = false;
     if(bowser_glassy() && bowser_far(a) > FX(1500)){ actor_set_state(a, BOWSER_CHASE, ANIM_BOWSER_RUN); return; }
@@ -464,7 +485,13 @@ static void bowser_ends(Actor* a){
     if(a->timer % 24 == 12) camera_shake(1);
     if(a->timer < 150) return;
     audio_play_effect(SFX_BOSS_BUG_EXPLODE, 5);
-    v3 up = a->up;
+    v3 up = a->up;                                             // the star rises straight up at its own place: on the far side it and the camera would go through the planet
+    for(int i = 0; i < g_game.actor_count; i++){
+        const Actor* s = &g_game.actors[i];
+        if(s->type != OBJ_POWERSTAR || s->active || s->stage_index < 0 || v3_length_exact(v3_sub(s->home, a->position)) >= FX(9000)) continue;
+        up = v3_direction14(v3_sub(s->home, g_bowser.middle), up);
+        break;
+    }
     if(!boss_power_star_appear(a, v3_add(g_bowser.middle, v3_scale14(up, BOWSER_GROUND + FX(150))), FX(9000), true, BOSS_AFTER_BGM)) power_stars_reveal_near(a, FX(9000));
     actor_set_switch_dead(a, FX(9000));
     g_bowser_reached = 0;
@@ -486,7 +513,7 @@ static void bowser_think(Actor* a){
     if(a->state == BOWSER_GONE || p->action == MA_DEATH) return;
     bool on_planet = bowser_mario_here();
     int tick = a->anim_frame >> 8;                             // the sounds that belong to his animation
-    if(a->anim != g_bowser.last_anim || tick < g_bowser.last_tick) g_bowser.last_tick = -1;
+    if(a->anim != g_bowser.last_anim || tick < g_bowser.last_tick) g_bowser.last_tick = a->state == BOWSER_MEET ? (int16_t)(tick - 1) : -1;
     if(!(a->flags & ACTOR_HIDDEN)) sound_cues(bowser_cues, a->anim, g_bowser.last_tick, tick, a->position);
     g_bowser.last_anim = (int16_t)a->anim; g_bowser.last_tick = (int16_t)tick;
 
@@ -494,10 +521,24 @@ static void bowser_think(Actor* a){
     case BOWSER_AWAY:
         actor_turn_toward(a, actor_to_mario(a), DEG(3));
         if(on_planet && p->on_ground) goto falls;
+        if(bowser_first() && g_game.restart_id == 0 && g_game.restart_zone == 1){                  // he has lost a life there: straight to the planet
+            if(a->timer > 30) bowser_enter(a);
+            return;
+        }
         if(!p->on_ground || v3_length_squared64(v3_sub(p->figure.position, a->position)) > (uint64_t)FX(1500) * FX(1500)) return;
+        if(bowser_first()){
+            boss_restart_here(0, 1);
+            v3 middle = g_bowser.middle;
+            scene_start(a, SCENE_BOWSER1_MEET, V3(middle.x, middle.y, middle.z - BOWSER_MEETS));
+            actor_set_state(a, BOWSER_MEET, ANIM_BOWSER_MEET);
+            return;
+        }
         audio_play_music(MUSIC_MEET_KOOPA);
         boss_restart_here(0, 1);
         actor_set_state(a, BOWSER_ROAR, ANIM_BOWSER_ROAR);
+        return;
+    case BOWSER_MEET:
+        if(scene_tick(a)) bowser_enter(a);
         return;
     case BOWSER_ROAR:
         if(a->timer > 90 && a->timer < 170 && a->timer % 10 == 0) camera_shake(1);
@@ -529,7 +570,8 @@ static void bowser_think(Actor* a){
         break;
     }
 
-    if(!on_planet && a->state < BOWSER_ENDS) return;
+    if(g_bowser.enters) scene_fall_tick();
+    else if(!on_planet && a->state < BOWSER_ENDS) return;
     bowser_hazards_tick();
     v3 to = bowser_to_mario(a), from = v3_neg(to);
     int level = bowser_level(a);
@@ -539,14 +581,20 @@ static void bowser_think(Actor* a){
     switch(a->state){
     case BOWSER_FALLS:
         sound_hold(SE_BM_LV_KOOPA_FALL_TO_PLANET, a->position, 256, 128);
-        g_bowser.lift = fx_max(g_bowser.lift - FX(30), 0);
+        if(g_bowser.enters){                                   // faster and faster, as everything falls in the original
+            g_bowser.rise = (g_bowser.rise + 256) * 251 / 256;
+            g_bowser.lift = fx_max(g_bowser.lift - (g_bowser.rise >> 8), 0);
+        } else g_bowser.lift = fx_max(g_bowser.lift - FX(30), 0);
         if(g_bowser.lift) break;
         camera_shake(1);
         sound_play(SE_BM_KOOPA_LAND, a->position); sound_play(SE_BV_KOOPA_LAND_HEAVY, a->position);
         actor_set_state(a, BOWSER_LANDS, ANIM_BOWSER_LAND);
         break;
     case BOWSER_LANDS:
-        if(a->timer >= 50) bowser_battle(a);
+        if(a->timer < 50) break;
+        if(g_bowser.enters && scene_falling()) break;          // not before Mario is there too
+        g_bowser.enters = false;
+        bowser_battle(a);
         break;
 
     // --- looking for Mario ---
@@ -917,6 +965,11 @@ static const Actor* bowser_here(void){
 static int bowser_out_there(void){         // the last fight: 1 on its planets, 2 on the way there
     const Actor* a = bowser_last() ? bowser_here() : NULL;
     return g_carry.on ? 2 : a && a->state > BOWSER_LEAP;
+}
+static const v3* bowser_arena(void){       // the middle of the planet they fight on, NULL: no fight. Nothing else of the level is drawn then
+    const Actor* a = bowser_stage() && !g_carry.on ? bowser_here() : NULL;
+    if(!a || a->state >= BOWSER_GONE || !bowser_mario_here()) return NULL;
+    return a->state >= BOWSER_FALLS || (bowser_last() && a->state > BOWSER_ROAR) ? &g_bowser.middle : NULL;
 }
 static bool bowser_camera(const StageCamera* cp, const CamTarget* t){
     static fx far, ahead;

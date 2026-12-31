@@ -35,6 +35,7 @@ for s in $LEVELS --figures; do
 for s in $LEVELS --figures; do [ -f $G/$s.done ] || { echo "$s could not be converted:"; tail -3 $G/$s.txt; exit 1; }; done
 newer $G/gen/galaxies.s $LIST tools/tables.py tools/shapes.py tools/bosses.py $G/*.done && python3 -B tools/tables.py .. $G build/symbols.txt $DISC && touch $G/gen/galaxies.s
 newer $G/gen/fires_gen.h tools/fires.py && python3 -B tools/fires.py .. $G $DISC
+newer $G/gen/scenes_gen.h tools/scenes.py scenes.json $GBA/galaxy.gba && python3 -B tools/scenes.py .. $G $DISC
 newer $G/gen/cards_gen.h tools/cards.py tools/galaxy.py && python3 -B tools/cards.py .. $G $DISC
 newer $G/gen/comets_gen.h tools/comets.py $GBA/galaxy.gba && python3 -B tools/comets.py .. $G $DISC
 # the films of the ending (FILMS=none leaves them out: they take 6 MB)
@@ -78,11 +79,11 @@ for f in objects menu_sounds sounds $ALL; do ${B}gcc $ARCH -c nitrofs/$f.s -o $O
 ${B}gcc $ARCH -c $G/gen/galaxies.s -o $O/galaxies.o -Wa,-Ibuild
 ${B}gcc ${FLAGS/-mthumb/-marm} -Wall -Wno-unused-function -I$D/libnds/include -I$D/calico/include -D__NDS__ -DARM9 -c source/ds/film.c -o $O/film.o
 for f in abort fifo; do ${B}gcc $ARCH -c source/ds/$f.s -o $O/$f.o; done; ${B}gcc $ARCH -c ../src/math/fastmath.s -o $O/fastmath.o
-# tables of 3.4 KB and more go to the cartridge window, except those read for every object every frame
-${B}objdump -h $O/game.o | awk '$2 ~ /^\.rodata\./ && $2 !~ /\.(actor_kinds|water_volumes|str1.*)$/ && length($3) == 8 && $3 >= "00000d00" {print "*(" $2 ")"}' > $O/window_tables.ld
+# tables go to the cartridge window from 3.4 KB on, those that are not read all the time from 1 KB on: shapes to touch stay in RAM (with the wall around Baron Brrr on the card his fight took 30 ms a picture)
+${B}objdump -h $O/game.o | awk '$2 ~ /^\.rodata\./ && $2 !~ /\.(actor_kinds|water_volumes|sin14_table|atan_q24|sound_effects|lifeup_meter_index|galaxies|music_table|sound_table|debug_mission_names|str1.*)$/ && length($3) == 8 && ($3 >= "00000d00" || $3 >= "000003e8" && $2 !~ /\.(stone_solid|ice_blocks|kcl_|iceking_move_limit|native_|ffm2_|buoy_)/) {print "*(" $2 ")"}' > $O/window_tables.ld
 ${B}gcc $ARCH -specs=$D/calico/share/ds9.specs -T source/ds/smg.ld -L$O -L$D/calico/lib -L$D/libnds/lib -Wl,--gc-sections -Wl,--wrap=memcpy,--wrap=blkDevReadSectors,--wrap=blkDevWriteSectors -Wl,-Map,$O/map.txt \
     $O/{game,film,menu,rom,render,screen,sound,save,system,abort,fifo,fastmath,objects,menu_sounds,sounds}.o ${ALL:+$O/compare.o} build/assets.o $O/galaxies.o -lfilesystem -lfat -lnds9 -lcalico_ds9 -lm -o $O/game.elf
-[ $(${B}size -A $O/game.elf | awk '$1==".main"{print $2}') -lt 1345000 ] || { echo "tables ended up in RAM"; exit 1; }
+[ $(${B}size -A $O/game.elf | awk '$1==".main"{print $2}') -lt 1250000 ] || { echo "tables ended up in RAM"; exit 1; }
 rm -rf $O/fs/films; mkdir -p $O/fs/stages $O/fs/models $O/fs/films $O/fs/skies; cp nitrofs/skies/*.bin $O/fs/skies/; for f in $FILMS; do cp nitrofs/films/$f.* $O/fs/films/; done; ${B}objcopy -O binary -j .window $O/game.elf $O/fs/rom.bin; cp nitrofs/stages/*.bin $O/fs/stages/; cp nitrofs/models/*.bin $O/fs/models/; cp -u nitrofs/music.bin $O/fs/
 $D/tools/bin/ndstool -c $OUT.nds -9 $O/game.elf -7 $D/calico/bin/ds7_maine.elf -b icon.bmp "SMG DS;work in progress;" -d $O/fs | tail -1
 ${B}size -A $O/game.elf | awk '$2>999{print $1,$2}' | grep -v debug | tr '\n' ' '; ls -la $OUT.nds

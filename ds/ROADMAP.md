@@ -7,7 +7,7 @@ The order of events and the unlock rules follow the decompiled game, [Petari](ht
 Base: the game code of [smg-gba](https://github.com/TobiasFriedly/smg-gba), drawn by the DS 3D hardware instead of the
 GBA software renderer.
 
-**Where it stands** (2026-12-29): every galaxy except the Grand Finale can be entered, walked through and left with a star. 11 of 42 play much as they should. The other 30
+**Where it stands** (2026-12-30): every galaxy except the Grand Finale can be entered, walked through and left with a star. 11 of 42 play much as they should. The other 30
 have the original's ground, sky, music, bosses of the domes, power-ups and by now most of their enemies, but not yet everything: some missions still start with their
 star in place, because the boss, race or character that brings it is missing. The star ball, the bubble and Bowser's three fights now follow the original. There is no story yet.
 
@@ -27,7 +27,7 @@ star in place, because the boss, race or character that brings it is missing. Th
 | 14: models: a choice of versions, and a detailed Luigi | **built** on 2026-12-28 (melonDS): Luigi as detailed as Mario, and the page in the test ROM; the owner's 235 choices are applied. Open: Luigi's own voice and way of moving, figures that need the original's skeleton |
 | 15: every sound effect of the original, Bowser first | **in progress**: lasting sounds and sounds with a place work, 172 more sounds come straight from the disc by name, among them all of Bowser's. Still a large job: about 3,100 on the disc. Luigi has Mario's voice |
 | 16: back to the originals: what was designed for this port is replaced by the game's own | **mostly done**: surfing, star ball, bubble, Bowser, all skies. Open: cages, chief and rabbits in Gateway, the added sling stars, the other bosses' rules |
-| 17: the scenes inside the game | to do, later: above all before, during and after boss fights. Without them a fight like Bowser's loses much of its charm |
+| 17: the scenes inside the game | **begun** on 2026-12-30: converter and player are in, and Bowser's first fight has its opening scene (melonDS). Next in line: his defeat, his other two fights, the other bosses |
 
 The numbers are not an order: 12 and 13 belong to finishing the galaxies (step 8).
 
@@ -41,12 +41,21 @@ The numbers are not an order: 12 and 13 belong to finishing the galaxies (step 8
 5. ~~The star ball and the bubble (step 16)~~, built on 2026-12-29 in melonDS
 6. ~~Boo Mario and Spring Mario (step 12)~~, built on 2026-12-29 in melonDS
 7. **Under way:** the galaxies one by one, each with everything it has on the disc: enemies, objects, missions, sounds (step 8 and the last table)
-8. Later: the scenes inside the game, bosses first (step 17), asked for by the owner on 2026-12-30
+8. **Under way:** the scenes inside the game, bosses first (step 17). Moved forward by the owner on 2026-12-30; the opening of Bowser's first fight is in
+
+Proposed within point 7, most urgent first (2026-12-30):
+
+- ~~the ground that is missing in Dreadnought 1~~, done on 2026-12-30
+- ~~room in RAM for more code~~, done on 2026-12-30 ("Room" under "Known limitations")
+- the missions whose star still lies there from the start: Kamella and Tarantox in Space Junk, the garbage robot in Battlerock and Dreadnought, Kingfin in
+  Bonefin, the Undergrunt Gunner in Gold Leaf and Toy Time, and so on; the list is under "Known limitations"
 
 **Rules for what is drawn**, set by the owner on 2026-12-29:
 
 - **Enemies come first.** Enemies, bosses and what they throw are drawn in the version the owner chose. Where a picture comes close to the 2048 polygons, distant ground
   loses its detail before any of them does
+- **Star bits give way before anything else**: near the limit they take their simple version (28 triangles instead of 56) first, on 2026-12-30
+- **A Bowser fight shows only its own planet**, the sky and who fights; the triangles this frees go to Bowser
 - **30 pictures a second are acceptable**, 60 are the ideal. Details are not given up only to stay at 60
 - **Flat things always face the camera**: black holes, glows, flames, smoke
 - The star ball is a see-through ball with the star inside
@@ -309,6 +318,10 @@ small galaxies whose objects are nearly all there come in along the way.
 - [x] Bowser's planet as in the original, on 2026-12-30: only the **six blue lenses** where the metal straps cross hurt him (`KoopaPlateDamage`; before, any
       window did). A lens breaks, shows the lava for three seconds and closes again. The glass bears him and reaches under the metal on all sides.
       In domes 2 and 4 the round lids in the glass are there too: green ones hold a coin, brown ones five star bits, once each
+- [x] **Bowser in more detail**, on 2026-12-30: 1,459 triangles instead of 860 (8,014 on the disc), sharper mane, shell and mouth. During all three fights only
+      the planet they stand on is drawn; the rest of the level is back once he is beaten
+- [x] **Star bits scatter**, on 2026-12-30: from small crystals, rocks, enemies and bosses they fly out in a wide ring, fall and bounce, as in the original. The GBA
+      version left more than four at once hanging in the air. The ring is wider than the original's, as the owner asked
 - [x] **Fire sets Mario alight** as lava does, on 2026-12-30: Bowser's flames, fire bars, geysers, burners, fire bubbles, Kamella's fireballs, Flamekins, Mechakoopas'
       breath and the shells of Bowser Jr.'s ship only pushed him back before
 - [x] After the last Grand Star, in the original's order: the epilogue film, the ending film, the credits, with every star of the port the second ending
@@ -680,10 +693,19 @@ The original stops the game for short scenes that it plays with its own models: 
 (step 11), so they cost hardly any space. The fights feel bare without them, Bowser's most of all. All of it is on the disc: 89 recorded camera moves (`.canm`), and 138 scenes
 described in tables (`DemoSheet`: who acts, camera, player, sounds, wipes, times), next to the animations of the characters.
 
-- [ ] Converter: camera moves and scene tables from the disc at build time, as small as the animations of the bosses
-- [ ] Player: runs a scene by its table, holds the game and Mario's controls, black bars, wipes, sounds and music; can be skipped once it has been seen
-- [ ] **Bowser**, first of all, nine camera moves (`Koopa`): his arrival and roar in all three fights, the leap to the planet, his fall into the sun, his defeats,
-      the start of the stairs, and the Grand Star's (`GrandStar`)
+**The first one is in** (2026-12-30, melonDS): Bowser meeting Mario in his Star Reactor, `DemoKoopaVs1Start`. Once Mario comes near him on the platform the scene starts by
+itself: the disc's camera, both figures' animations, music, sounds and Bowser's lines. Then both drop to the planet and the fight begins; the launch star that this port had
+added there is gone. After losing a life it goes straight to the planet. START skips it.
+
+- [x] Converter: camera moves, scene tables, animations and texts from the disc at build time (`scenes.json`, `tools/scenes.py`). A new scene is a line in `scenes.json` plus
+      the place in the game that starts it
+- [x] Player (`scenes.c`): runs a scene by its table, holds Mario's controls, black bars, dialogue, sounds and music, START skips
+- [ ] Player: wipes, effects, and skipping only once a scene has been seen (now it can always be skipped)
+- [x] Bowser's first fight: the opening
+- [x] All three fights: the Grand Star rises on its own side of the planet; before, star and camera could go through the ground
+- [ ] Bowser's first fight: his defeat (`DemoKoopaVs1Down`, three parts). A one-pixel black line flickers on his lower lip in the second close look
+- [ ] **Bowser**, the rest of the nine camera moves (`Koopa`): his arrival and roar in the second and third fight, the leap to the planet, his fall into the sun, his defeats,
+      the start of the stairs (with the attacks on the stairs, which are missing too), and the Grand Star's (`GrandStar`)
 - [ ] The short pauses and close looks in his fights: hitting the lava, growing angrier (`KoopaDemoPowerUp`), from planet to planet in the last fight
 - [ ] Bowser Jr.: his ship calling Megaleg and King Kaliente and leaving again (`KoopaJrShip`), and with Peach (`KoopaJr`)
 - [ ] The bosses that are in: Dino Piranha, King Kaliente (both fights), Kamella, Bugaboom, Major Burrows, Megaleg: start, growing angrier, defeat
@@ -848,11 +870,19 @@ What this port made up in place of an original is listed in step 16.
 - [ ] Particles are in for projectiles and flames only; dust, sparks, splashes and the many others of the original are missing or the GBA version's
 - [ ] Films: fast scenes show blocks, as they are kept small. Nobody has listened to their sound on the DS yet
 - [ ] Good Egg's King Kaliente stands in an empty basin: his pool of lava (`OtaKingMagma`) is not in
-- [ ] **Dreadnought 1: Mario falls around the first planet and never lands** (found on 2026-12-30, older than that day's work). `BeamGoRoundPlanet` has two files of
-      solid ground on the disc; `tools/galaxy.py` takes only the one with the model's name (17 triangles) and leaves out `move.kcl` (441), the planet itself.
-      Other objects with a second file have not been counted yet
-- [ ] Room: the data read from the card (`.window`) may now be 72 MB instead of 64 (2026-12-30; can grow to 96). The game has 59.6 MB, the test ROM with all versions of
-      the models 67.4. Tighter is what stays in RAM (`.main`): 1,331,776 bytes in the game and 1,343,712 in the test ROM, of 1,345,000 allowed
+- [x] Dreadnought 1: Mario fell around the first planet and never landed; repaired on 2026-12-30. The planet (`BeamGoRoundPlanet`) keeps its ground in a second file,
+      which the original hangs on two joints of the model, once for each half; `tools/galaxy.py` now does the same (`HALVES`)
+- [ ] The electric beams of that planet (`BeamGoRoundBeam`, 16 of them, which hurt Mario) are not in yet
+- [ ] Ground-pound switches: their ground also has a second file, of which only one triangle is taken; not looked into
+- [ ] **Ghostly: a crash reported by the owner** on 2026-12-30, not found, and set aside at the owner's wish. All six missions ran in melonDS with Mario put next to one object after the other, as Luigi, as Boo
+      Mario, reloaded many times, and entered from the title. Memory is the suspect: in the worst case only 6 to 17 KB of 2.2 MB stay free there. Still to try: a real DS, flying
+      by launch and pull stars, losing a life. The mission, and any text on the lower screen, would help
+- [ ] Ghostly 2: Mario falls near the start and was never seen to land in a test (2026-12-30); perhaps missing ground, as in Dreadnought
+- [ ] 16 star bits at once, just thrown, take about 4 ms of a picture's time, 47 about 7 ms; the picture rate can drop to 30 for a moment
+- [ ] Room: the data read from the card (`.window`) may be 72 MB (can grow to 96). The game has about 60 MB, the test ROM with all versions of the models about 68. What stays in
+      RAM (`.main`) went down on 2026-12-30 from 1.33 to about 1.2 MB, the build stops at 1,250,000 bytes: small tables are read from the card too, models no longer need their
+      whole pictures in RAM while loading, and unused parts of the C library are out. Tables of shapes to touch must stay in RAM, or fights get slow.
+      Before this, Good Egg 1 stopped in the test ROM with "short read" for want of memory
 - [ ] The breath of the Mechakoopas sets Mario alight in the code, but no test has shown it: the one in Dreadnought was not there to be tried
 - [ ] Koopas outside the airship (Bigmouth, Dreadnought, Dusty Dune, Sea Slide, Space Junk) have not been looked at
 - [ ] The new enemies walk straight towards Mario and back home; the original's way around obstacles is not in. They do not fall off edges, they stop there

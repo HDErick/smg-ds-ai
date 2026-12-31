@@ -143,7 +143,7 @@ static const u16 shade[4] = {0x8000, 0x8000 | 10 | 10 << 5 | 11 << 10, 0x8000 | 
 #define LETTER_MAP ((u16*)0x06208000)
 
 static bool text_open(Text* t, const char* name) {
-    char path[48]; snprintf(path, sizeof path, "nitro:/films/%s.txt", name);
+    char path[48]; siprintf(path, "nitro:/films/%s.txt", name);
     memset(t, 0, sizeof *t); t->shown = -1;
     FILE* in = fopen(path, "rb"); if (!in) return false;
     fseek(in, 0, SEEK_END); long size = ftell(in); fseek(in, 0, SEEK_SET);
@@ -222,7 +222,7 @@ static void show(void) {                           // every vblank, whatever the
 }
 
 bool film_play(const char* name) {
-    char path[48]; snprintf(path, sizeof path, "nitro:/films/%s.flm", name);
+    char path[48]; siprintf(path, "nitro:/films/%s.flm", name);
     FILE* in = fopen(path, "rb"); if (!in) return false;
     for (int i = 0; i < SND_VOICES; i++) snd_stop(i);
     Film* f = gx_alloc(sizeof *f); u8* pictures = gx_alloc(2 * FILM_BYTES + 8);

@@ -39,6 +39,7 @@ const char* gx_stage_name(int stage) { return stages[stage].name; }
 static u8* g_file;
 static const Level* g_level;
 static s32 g_cut, g_cut_least, g_reach = 256;   // g_reach: how far objects are drawn, of 256
+static s32 g_only[3], g_only_reach;      // gx_only: in the units of the chunks, reach 0 = off
 static int g_fight;                      // 1: full detail up to 5000 units and nothing beyond 18000, as what goes on nearby needs the polygons; 2: only the latter
 static s32 g_fine = 256;                 // how far their rounder versions are used, of 256
 #ifndef REACH_LEAST
@@ -67,7 +68,7 @@ const u32* fifo_strips(const u32* corners, const void* points, u32 strips);
 const u32* fifo_plain_strips(const u32* corners, const void* points, u32 strips);
 void fifo_triangles(const void* corners, u32 triangles, const void* points);
 void sum_points(const u32* links, u32 count, const void* points, void* out);
-#define POINTS_MOST 480
+#define POINTS_MOST 832           // also in tools/hires.py; 6.5 KB of the fast memory that the stack lies in too
 static DTCM_BSS u32 g_points[POINTS_MOST][2];     // of the figure being drawn: x | y << 16, z
 
 static void points_widen(const s16 (*from)[3], int n, u32 (*to)[2]) {
@@ -390,6 +391,7 @@ static u16 g_model_texels[GX_MODELS], g_model_palettes[GX_MODELS];      // where
 static u32 g_local_texels, g_local_palettes;                            // where the textures of the level's own model end, and its palette goes
 static u32 g_level_texels;
 
+#define MODEL_PIECE 4096u
 static void* g_player_room[GX_PIPE];      // stays where it is, whoever plays: large enough for Mario and for Luigi
 static void model_load(int which, const char* name, u32* texels_at, u32* palettes_at) {
     char path[64];
@@ -401,18 +403,22 @@ static void model_load(int which, const char* name, u32* texels_at, u32* palette
     if (texels + g_level_texels > *texels_at || *palettes_at + palettes > RAMPS_AT) ds_die("model textures too large: %s", name);
     *texels_at -= texels;
     Model* m = which < GX_PIPE ? g_player_room[which] : gx_alloc(h.texels);
-    void* pictures = gx_alloc(texels + palettes + 4);
+    u8* piece = gx_alloc(MODEL_PIECE);
     fseek(f, 0, SEEK_SET);
-    if (!m || !pictures || fread(m, 1, h.texels, f) != h.texels || fread(pictures, 1, texels + palettes, f) != texels + palettes) ds_die("short read in %s", path);
-    fclose(f);
-    if (texels) {
-        DC_FlushRange(pictures, texels + palettes);
+    if (!m || !piece) ds_die("no memory left for %s\nit takes %lu bytes", path, h.texels);
+    if (fread(m, 1, h.texels, f) != h.texels) ds_die("short read in %s", path);
+    for (u32 at = 0, n; texels && at < texels + palettes; at += n) {            // piece by piece: whole, the pictures of a boss no longer fit beside a large level
+        bool colours = at >= texels;
+        n = (colours ? texels + palettes : texels) - at;
+        if (n > MODEL_PIECE) n = MODEL_PIECE;
+        if (fread(piece, 1, n, f) != n) ds_die("short read in %s", path);
+        DC_FlushRange(piece, n);
         vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankE(VRAM_E_LCD);
-        dmaCopyWords(3, pictures, (u8*)VRAM_A + *texels_at, texels);
-        dmaCopyWords(3, (u8*)pictures + texels, (u8*)VRAM_E + *palettes_at, palettes);
+        dmaCopyWords(3, piece, colours ? (u8*)VRAM_E + *palettes_at + at - texels : (u8*)VRAM_A + *texels_at + at, n);
         vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1); vramSetBankE(VRAM_E_TEX_PALETTE);
     }
-    free(pictures);
+    fclose(f);
+    free(piece);
     g_models[which] = m;
     g_model_texels[which] = *texels_at >> 3; g_model_palettes[which] = *palettes_at >> 4;
     *palettes_at += palettes;
@@ -938,7 +944,7 @@ bool gx_stage_load(int index) {
     char path[64];
     gx_stage_drop();
     if (!stages[index].name) return false;
-    snprintf(path, sizeof path, "nitro:/stages/%s.bin", stages[index].name);
+    siprintf(path, "nitro:/stages/%s.bin", stages[index].name);
     FILE* f = fopen(path, "rb");
     if (!f) return false;
     Level h;
@@ -980,6 +986,8 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
     const Chunk *c = first, *end = first + g_level->chunk_n[far], *inside = first;
     int count = 0;
     s32 cut = g_fight == 1 && g_cut > 5000 >> g_shift ? 5000 >> g_shift : g_cut, far_most = g_fight ? 18000 >> g_shift : 1 << 28;
+    s32 only = g_only_reach, only_x = g_only[0], only_y = g_only[1], only_z = g_only[2];
+    if (only) { if (far) return 0; cut = 1 << 24; }
     s32 fx = g_front.x >> 2, fy = g_front.y >> 2, fz = g_front.z >> 2, afx = abs(fx), afy = abs(fy), afz = abs(fz);
     s32 rx = g_right.x >> 2, ry = g_right.y >> 2, rz = g_right.z >> 2, arx = abs(rx), ary = abs(ry), arz = abs(rz);
     s32 ux = g_up.x >> 2, uy = g_up.y >> 2, uz = g_up.z >> 2, aux = abs(ux), auy = abs(uy), auz = abs(uz);
@@ -988,6 +996,7 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
         s32 mx = c->middle[0] - ox, my = c->middle[1] - oy, mz = c->middle[2] - oz, ex = c->half[0], ey = c->half[1], e3 = c->half[2];
         s32 z = (fx * mx + fy * my + fz * mz) >> 10, ez = (afx * ex + afy * ey + afz * e3) >> 10;
         if (z + ez < 0 || (far ? z + ez < cut || z - ez > far_most : z - ez > cut)) { c = first + c->skip; continue; }
+        if (only && (abs(c->middle[0] - only_x) - ex > only || abs(c->middle[1] - only_y) - ey > only || abs(c->middle[2] - only_z) - e3 > only)) { c = first + c->skip; continue; }
         if (c >= inside) {               // the sides of the view: how far off its middle line, against its width at that depth
             s32 off = abs(rx * mx + ry * my + rz * mz) >> 10, slack = ((arx * ex + ary * ey + arz * e3) >> 10) + (ez * tan_x >> 10) + 2;
             s32 wide = z * tan_x >> 10;
@@ -1116,12 +1125,22 @@ void gx_frame_end(void) {
     glFlush(GL_WBUFFERING);
 }
 
+static bool g_tight;
+static u32 g_saved;
+bool gx_simpler(int saves) {
+    if (g_tight) g_saved += saves;
+    return g_tight;
+}
+
 // The limits are 2048 polygons, 6144 vertices and 560000 ticks. Growing slowly inside a wide margin keeps it from swinging.
 // Under pressure the level gives way first, down to its own least distance, then the distance
 // objects are drawn to, then the level once more.
 void gx_tune(uint32_t ticks) {
     extern u32 g_stat_polys, g_stat_verts, g_stat_cut, g_stat_over;
     bool over = g_stat_polys > 2000 || g_stat_verts > 6000;
+    bool tight = g_stat_polys + g_saved > 1840 || g_stat_verts + g_saved * 2 > 5500, first = tight && !g_tight;    // with what they save, or they would flicker
+    g_tight = tight; g_saved = 0;
+    if (first) return;                     // all else gives way only if that was not enough
     if (over) g_stat_over++;
     // Enemies and what they throw matter most: the distance gives way first, then how far objects are seen, and only then their detail.
     // Time alone (more than 60 pictures a second allow) takes no more than what the scenery had gained; all else only from 30 a second on
@@ -1148,6 +1167,10 @@ void gx_tune(uint32_t ticks) {
 
 int gx_reach(void) { return g_reach; }
 void gx_near(int fight) { g_fight = fight; }
+void gx_only(const int32_t middle[3], int radius) {
+    g_only_reach = middle && g_level ? radius >> g_level->shift[0] : 0;
+    if (g_only_reach) for (int k = 0; k < 3; k++) g_only[k] = middle[k] >> g_level->shift[0];
+}
 int gx_fine(void) { return g_fine; }
 
 void gx_init(void) {

@@ -29,6 +29,7 @@ static void new_objects_reset(void){
     moving_parts_reset();
     sling_pod_reset();
     gate_objects_reset();
+    scenes_reset();
     bowser_reset();
     bowserjr_reset();
     megaleg_reset();

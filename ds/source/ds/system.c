@@ -84,7 +84,7 @@ static void make_dirty(void) {
     u32 x = DIRTY * 2654435769u + 1;
 #define JUNK (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
     for (u32* p = (u32*)(((u32)sbrk(0) + 3) & ~3u); p < (u32*)fake_heap_end; p++) *p = JUNK;
-    for (u32* p = (u32*)0x2FF1000; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = JUNK;
+    for (u32* p = (u32*)0x2FF1C00; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = JUNK;
     vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankC(VRAM_C_LCD); vramSetBankD(VRAM_D_LCD); vramSetBankE(VRAM_E_LCD);
     vramSetBankF(VRAM_F_LCD); vramSetBankG(VRAM_G_LCD); vramSetBankH(VRAM_H_LCD); vramSetBankI(VRAM_I_LCD);
     for (u32* p = (u32*)0x06800000; p < (u32*)0x068A4000; p++) *p = JUNK;
@@ -99,7 +99,7 @@ void ds_init(void) {
 #endif
     screen_init();
 #ifdef STATS
-    for (u32* p = (u32*)0x2FF1000; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = 0x57AC57AC;
+    for (u32* p = (u32*)0x2FF1C00; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = 0x57AC57AC;
 #endif
     cpuStartTiming(0);
     text_on();
@@ -117,6 +117,21 @@ bool ds_touch(int* x, int* y) {
     *x = t.px; *y = t.py;
     return true;
 }
+// libnds reads the console's escape sequences with this one. The library's version brings 30 KB of code and tables along
+int siscanf(const char* s, const char* format, ...) {
+    va_list to; va_start(to, format);
+    int found = 0;
+    for (; *format; format++) {
+        if (*format != '%') { if (*s++ != *format) break; continue; }
+        if (*++format == 'c') { if (!*s) break; *va_arg(to, char*) = *s++; found++; continue; }
+        char* end; long n = strtol(s, &end, 10);
+        if (end == s) break;
+        *va_arg(to, int*) = n; s = end; found++;
+    }
+    va_end(to);
+    return found;
+}
+
 uint16_t ds_keys(void) { return ~REG_KEYINPUT & 0x3FF; }
 void ds_wait_vblank(void) { swiWaitForVBlank(); }
 
@@ -133,7 +148,7 @@ void level_free_all(void) { while (g_blocks) { Block* b = g_blocks; g_blocks = b
 extern char *fake_heap_start, *fake_heap_end;
 static u32 heap_size(void) { return fake_heap_end - fake_heap_start; }
 
-static long stack_used(void) { const u32* p = (u32*)0x2FF1000; while (*p == 0x57AC57AC) p++; return 0x2FF3E80 - (long)p; }
+static long stack_used(void) { const u32* p = (u32*)0x2FF1C00; while (*p == 0x57AC57AC) p++; return 0x2FF3E80 - (long)p; }
 
 // The frames that took longest, not counting level changes: {frame, logic, draw, reading, pages, of them new}
 static u32 g_slow[8][6];

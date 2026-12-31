@@ -11,7 +11,7 @@ import collections, copy as copies, hashlib, json, math, os, struct, subprocess,
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
-import bosses, shapes                                                                                # noqa: E402
+import bosses, scenes, shapes                                                                        # noqa: E402
 import light                                                                                 # noqa: E402
 import stages_pool as pool                                                                   # noqa: E402
 import figures_j3d, textures_gx                                                              # noqa: E402
@@ -54,6 +54,7 @@ STAYS = {"ElectricRail", "ElectricBall", "JumpHole", "CoconutTree", "WanwanRolli
 FALLS = {"KoopaBattleMapStair", "KoopaBattleMapStairBig"}      # knocked out by a meteor, args[0] ticks after its SW_A goes on
 SINKS = {"FloaterOtakingFloaterA"}                         # goes down under Mario, until its SW_A is on
 LANDS = {"DesertMovingLand", "DesertMovingLandSmall"}       # go up and down with two switches, args[0] units in args[1] and args[2] ticks
+HALVES = {"BeamGoRoundPlanet": ("move.kcl", (1, 15))}           # ground that hangs on joints of the model: move1 and move2 carry half the planet each
 STILL = {"AssemblyBlockPartsIceB", "AssemblyBlockPartsIceC", "AssemblyBlockPartsIceD", "AssemblyBlockPartsIceE", "AssemblyBlockPartsTimerA", "BattleShipElevator", "BeamGoRoundPlanet",
          "BlueStarCupsulePlanet", "BumpAppearPlanet", "ChoConveyorPlanetB", "ChooChooTrain", "HeavensDoorInsidePlanetPartsA", "KameckShipLv1", "KoopaBattleMapStair",
          "KoopaBattleMapStairBig", "KoopaBattleMapStairTurn", "KoopaJrKillerShipA", "KoopaShipA", "KoopaShipB", "KoopaShipC", "KoopaShipManholeCover", "LavaBreakBridge", "MechaKoopaPartsArmLeft",
@@ -500,6 +501,15 @@ class Level:
         stem = self.choice.get("collision", {}).get(name, name.lower())
         path = files.get(stem + ".kcl") or next((files[f] for f in sorted(files) if f.endswith(".kcl")), None)
         if not path: return out
+        out += self.ground_file(arc, path)
+        if name in HALVES:
+            half, joints = HALVES[name]; model = pool.Model(arc.get(files[name.lower() + ".bdl"])); half = self.ground_file(arc, files[half])
+            for j in joints:
+                m = model.bind_world[j]; out += [([tuple(sum(m[r][k] * v for k, v in enumerate((*p, 1.0))) for r in range(3)) for p in tri], a) for tri, a in half]
+        return out
+
+    def ground_file(self, arc, path):
+        out = []
         data = arc.get(path); rows = arc.get(path[:-4] + ".pa"); rows = read_bcsv(rows, Names()) if rows else []
         points, normals, prisms, octree = struct.unpack_from(">4I", data, 0)
         vec = lambda base, i: struct.unpack_from(">3f", data, base + 12 * i)
@@ -929,6 +939,13 @@ def mario_clips(root, folder, name, disc, clips):
     meta = json.loads(read_pak(os.path.join(root, "asset_construction", "mario_figure", "mario_figure.pak"))["meta.json"])
     src = M.Sources(Dump(disc), [(c[0], tuple(x / 1e10 for x in c[1:4]), tuple(x / 1e7 for x in c[4:7])) for c in meta["corrections"]])
     with open(os.path.join(folder, "mario_base.obj")) as f: base = [round(float(x) * 1e5) for line in f if line.startswith("v ") for x in line.split()[1:4]]
+    if name == "marioscene":                                      # he goes far in some of them: scenes.py says where to
+        still, body, far = src.pose, bosses.Skeleton(Dump(disc), "Mario", moves="MarioAnime"), {c[1] for c in clips}
+        def pose(source, frame):
+            out = still(source, frame)
+            if source not in far: return out
+            away = scenes.place(body, source, frame, True); return [[v - away[k // 4] if k % 4 == 3 else v for k, v in enumerate(m)] for m in out]
+        src.pose = pose
     groups, lines = M.Builder(src, meta).groups({"mario": base}), ["figure %s mario_base.obj 0.1 0.5" % name]
     for clip, source, step, *many in clips:                       # many: as many poses as the animation has whose place it takes
         move = src.bck(source); loop = move.loop_mode == 2; count = many[0] - (not loop) if many else max(1, round(move.frame_count / step)); names = []
@@ -945,7 +962,7 @@ def build_figures(root, out, disc):
     for name, what in settings()["figures"].items():
         folder = os.path.join(base, "assets", "figures", name); os.makedirs(folder, exist_ok=True)
         if "boss" in what: lines += bosses.figure(folder, name, disc, write_png); continue                 # animated, with a detailed model from hires.py
-        if "mario" in what: lines += mario_clips(root, folder, name, disc, what["clips"]); continue
+        if "mario" in what: lines += mario_clips(root, folder, name, disc, scenes.mario_clips() if name == "marioscene" else what["clips"]); continue
         if "bolts" in what: lines += bolts(folder, name, disc, what); continue
         shelf.surfaces, shelf.drawn, shelf.models, shelf.choice = [], [], {}, what
         for tri, s in shelf.model(what["model"]):

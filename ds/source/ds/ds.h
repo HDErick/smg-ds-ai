@@ -64,6 +64,7 @@ typedef struct { const void *figure, *object, *middle; uint32_t texels; } GxVers
 void gx_version(const GxVersion* v);        // the test ROM's comparison: gx_object draws this version until NULL
 void gx_version_colours(const void* colours);     // 2 KB, for its two versions with colours of their own
 void gx_ground_first(void);                // call once the level is queued, before the figures
+bool gx_simpler(int saves);                 // near the limit star bits are the first to take their simple version; how many triangles that saves
 bool gx_crowded(void);                      // no room for more than what matters
 int gx_fine(void);                          // how near figures must be for it, of 256: less when there is much to draw
 void gx_shadow(const int32_t corner[4][3]);
@@ -90,6 +91,7 @@ void gx_ring_end(void);
 void gx_water(int density);            // 0 = air, 1..127 = deep water that only dims, -1 = the usual blue haze
 void gx_frame_end(void);
 void gx_tune(uint32_t ticks);                                     // time the last frame took: moves the distance of full detail
+void gx_only(const int32_t middle[3], int radius);                  // nothing of the level but what lies that near, all of it in full detail; NULL: everything again
 int gx_reach(void);                                              // and how far objects are drawn, of 256
 void gx_near(int fight);                                         // 1: full detail only close by, for a great fight in the middle of a level; 2: nothing far away
 void gx_vblank(void);                                             // call right after vblank starts

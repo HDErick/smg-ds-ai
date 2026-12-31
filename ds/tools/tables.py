@@ -283,7 +283,7 @@ def main():
     write("luigi_head_gen.h", "// Made by tools/tables.py: in the place of Mario's head next to the lives. The first colour is never seen: it tells whose head is there\n"
           "static const uint16_t luigi_head_colours[16] = { %s }, luigi_head_tiles[%d] = { %s };\n" % (", ".join(map(str, [0x7C1F] + c15 + [0] * (15 - len(c15)))), len(tiles) // 2, words(bytes(tiles))))
     header = take(os.path.join(OUT, "figures", "bin"), "figure_")
-    lines += [l for l in header.splitlines() if re.match(r"#define ANIM_\w+ \d+$", l) and any(l.startswith("#define ANIM_%s_" % n.upper()) for n, w in choice["figures"].items() if "boss" in w or "clips" in w)]
+    lines += [l for l in header.splitlines() if re.match(r"#define ANIM_\w+ \d+$", l) and any(l.startswith("#define ANIM_%s_" % n.upper()) for n, w in choice["figures"].items() if {"boss", "clips", "mario"} & set(w))]
     new_types = [k for k in dict.fromkeys(choice["types"].values()) if macro(main_header, "OBJ_" + k.upper()) is None]; first = int(macro(main_header, "OBJ_TYPE_COUNT"))       # as galaxy.py numbers them in each level
     for i, kind in enumerate(new_types):
         if macro(header, "OBJ_" + kind.upper()) not in (None, str(first + i)): sys.exit("The figures were made with another list of types")

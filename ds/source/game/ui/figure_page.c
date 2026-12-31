@@ -76,11 +76,12 @@ static void compare_show(int at){
 }
 static bool compare_there(int version){ return !version || g_compare.now.version[version - 1].object; }
 
-static char compare_json[12288];
+#define COMPARE_TEXT 12288             // only borrowed: held for good, it is missing in the largest levels
 
-static void compare_read_choices(void){
-    char* text = compare_json;
-    g_compare.card = save_text_read(COMPARE_FILE, text, sizeof compare_json);
+static bool compare_read_choices(void){
+    char* text = gx_alloc(COMPARE_TEXT);
+    if(!text) return false;
+    g_compare.card = save_text_read(COMPARE_FILE, text, COMPARE_TEXT);
     for(int i = 0; i < g_compare.count; i++){
         CompareFigure f;
         char name[40] = "\"";
@@ -98,12 +99,16 @@ static void compare_read_choices(void){
             if(!strncmp(at + 1, compare_keys[v], k) && at[1 + k] == '"') g_compare.choice[i] = v + 1;
         }
     }
+    free(text);
+    return true;
 }
 static void compare_write_choices(void){
-    char* text = compare_json;
+    g_compare.card = false;
+    char* text = g_compare.open ? gx_alloc(COMPARE_TEXT) : NULL;      // never over a file that could not be read
+    if(!text) return;
     int n = 0;
     const char* gap = "{\n";
-    for(int i = 0; i < g_compare.count && n < (int)sizeof compare_json - 80; i++){
+    for(int i = 0; i < g_compare.count && n < COMPARE_TEXT - 80; i++){
         if(!g_compare.choice[i]) continue;
         CompareFigure f;
         char name[33] = "";
@@ -117,6 +122,7 @@ static void compare_write_choices(void){
     if(!n) text[n++] = '{';
     text[n++] = '\n'; text[n++] = '}'; text[n++] = '\n'; text[n] = 0;
     g_compare.card = save_text_write(COMPARE_FILE, text);
+    free(text);
 }
 
 static void compare_open(void){
@@ -124,9 +130,8 @@ static void compare_open(void){
     g_menu_wait = true;
     g_compare.list = -1;
     if(!g_compare.open){
-        g_compare.open = true;
         g_compare.count = fx_min(compare_figure_n, COMPARE_MOST);
-        compare_read_choices();
+        g_compare.open = compare_read_choices();
     }
     g_compare.turn = 700;
     g_compare.tilt = 450;

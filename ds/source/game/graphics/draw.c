@@ -94,6 +94,11 @@ static bool figure_black_is_hole(const FigureHeader* model){
     return false;
 }
 
+__attribute__((noinline)) static bool starbit_simpler(const void* model){
+    for(int i = 0; i < 6; i++) if(model == starbit_figures[i]) return gx_simpler(28);
+    return false;
+}
+
 // Enemies, bosses and what they throw keep their detail longer than anything else
 __attribute__((noinline)) static bool figure_foremost(const Figure* figure){
     static const void* const thrown[] = {figure_fireball_hot, figure_fireball, figure_lavabubble, figure_meteor, figure_coconut, figure_cannon_shell, figure_homingkiller, figure_bowser_shell, figure_bowser_rock,
@@ -148,6 +153,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     int better = detailed >= 0 || g_figure_order || g_additive_rows ? 0 : gx_has_object(figure->model);
     bool foremost = better && figure_foremost(figure);
     if(lod && !foremost && (better < 2 || (better == 2 && gx_fine() < FINE_CROWDED))) better = 0;      // 3: takes less than the game's own
+    if(better == 1 && starbit_simpler(figure->model)) better = 0;
     bool fine = better && view_origin.z < (height * FINE_DEPTH >> 8) * (foremost ? 256 + gx_fine() : gx_fine());
 #ifdef GALLERY
     lod = false; better = g_gallery_new && !g_figure_order && !g_additive_rows ? gx_has_object(figure->model) : 0; fine = better && g_gallery_new < 2; if(!g_gallery_new) detailed = -1;
