@@ -4,7 +4,7 @@ static void* geometry_figure_scratch(void){ return g_figure_points; }
 static void* geometry_figure_draw_tail(unsigned bytes){
     return (uint8_t*)(g_figure_points + FIGURE_MAX_POINTS) - bytes;
 }
-static CollisionTriangle g_icestep_triangles[ICESTEP_SLOTS * ICESTEP_PRISMS];
+static CollisionTriangle* g_icestep_triangles;                 // only in a level where the Ice Flower freezes water: 15 KB (stage.c)
 static void* geometry_icestep_triangle_scratch(void){ return g_icestep_triangles; }
 __attribute__((noinline)) static void geometry_icestep_clear_point_marks(void){}
 static uint32_t g_figure_screen_positions[FIGURE_SCREEN_POINT_LIMIT];
@@ -57,6 +57,7 @@ __attribute__((noinline)) static bool figure_is_flat(const FigureHeader* model){
 __attribute__((noinline)) static const int16_t (*figure_ring_number(const Figure* figure, const FigureHeader* model, const int16_t (*pose)[3]))[3]{
     static const void* const rings[] = {figure_prizering1, figure_prizering2, figure_prizering3, figure_prizering4, figure_prizering5, figure_prizering6, figure_prizering7, figure_prizering8};
     static int16_t turned[100][3], rest[100][3];
+    if(figure->model == figure_kingfin) return fin_bent(figure, pose, model->point_count);
     if(model->point_count > 100 || !figure->use_basis || !FIGURE_IN(figure->model, rings)) return pose;
     rom_read(turned, pose, model->point_count * 6);
     rom_read(rest, (const uint8_t*)figure->model + model->points, sizeof *rest * model->point_count);
@@ -100,6 +101,7 @@ __attribute__((noinline)) static bool starbit_simpler(const void* model){
 }
 
 // Enemies, bosses and what they throw keep their detail longer than anything else
+__attribute__((noinline)) static bool figure_fine(const Figure* figure, fx depth, fx most){ int wanted = scene_detail(figure); return wanted ? wanted == 2 : depth < most; }
 __attribute__((noinline)) static bool figure_foremost(const Figure* figure){
     static const void* const thrown[] = {figure_fireball_hot, figure_fireball, figure_lavabubble, figure_meteor, figure_coconut, figure_cannon_shell, figure_homingkiller, figure_bowser_shell, figure_bowser_rock,
         figure_bossstinkbugbomb, figure_koura, figure_bosskameck, figure_kameck, figure_bosskameckfireball, figure_icemeramera, figure_space_mine, figure_jr_pod, figure_runaway, figure_rolling_block, figure_rock};
@@ -126,6 +128,12 @@ static void figure_note(const Figure* f, char kind, fx z, fx most){
 static int g_gallery_new;          // 0 the game's figure, 1 the better one, 2 its simpler version
 #endif
 #define DETAILED_DEPTH 10000     // a quarter of that in world units: Mario is a dozen pixels tall there; bosses are larger
+// The bosses who lose something: the crown, or all but the staff
+__attribute__((noinline)) static int boss_look(const Figure* figure){
+    if(figure->model == figure_otaking) return otaking_bareheaded(figure);
+    if(figure->model == figure_kingfin) return fin_look(figure);
+    return figure->model == figure_kamella && kamella_look(figure);
+}
 __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Figure* figure, const CameraView* cv){
     FigureHeader model;
     rom_read(&model, figure->model, sizeof model);
@@ -154,7 +162,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     bool foremost = better && figure_foremost(figure);
     if(lod && !foremost && (better < 2 || (better == 2 && gx_fine() < FINE_CROWDED))) better = 0;      // 3: takes less than the game's own
     if(better == 1 && starbit_simpler(figure->model)) better = 0;
-    bool fine = better && view_origin.z < (height * FINE_DEPTH >> 8) * (foremost ? 256 + gx_fine() : gx_fine());
+    bool fine = better && figure_fine(figure, view_origin.z, (height * FINE_DEPTH >> 8) * (foremost ? 256 + gx_fine() : gx_fine()));
 #ifdef GALLERY
     lod = false; better = g_gallery_new && !g_figure_order && !g_additive_rows ? gx_has_object(figure->model) : 0; fine = better && g_gallery_new < 2; if(!g_gallery_new) detailed = -1;
 #endif
@@ -172,7 +180,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
         int look = detailed == GX_MARIO && figure == &g_game.player.figure ? mario_power_mode() - 1 : 0;
         int count;
         if(g_figure_order && g_figure_order(figure, 0, false, &count)) look = 1;       // the Mandibug without its child
-        if(g_local_figure == figure_otaking && figure->model == figure_otaking && otaking_bareheaded(figure)) look = 1;
+        if(detailed == GX_LOCAL) look |= boss_look(figure);
         STAT_LESS(7);
         uint32_t sky = 0;
         if(detailed == GX_GHOST) rom_read(&sky, model_textures(figure->model), sizeof sky);
@@ -196,7 +204,7 @@ __attribute__((noinline)) static void draw_figure(uint8_t* framebuffer, const Fi
     DsMesh mesh = {.triangles = g_figure_draw_triangles, .textures = g_figure_draw_textures,
                    .triangle_count = lod ? model.lod_triangle_count : model.triangle_count,
                    .texture_count = lod ? model.lod_texture_count : model.texture_count,
-                   .point_count = model.point_count, .alpha = g_additive_rows ? 10 : 0, .cutout = figure_black_is_hole(figure->model), .still = still && rom_is(pose)};
+                   .point_count = model.point_count, .alpha = g_additive_rows ? kamella_glow() : 0, .faded = extra_faded(figure), .cutout = figure_black_is_hole(figure->model), .still = still && rom_is(pose)};
     if(g_figure_order){
         int count = mesh.triangle_count;
         mesh.only = g_figure_order(figure, 0, lod, &count);

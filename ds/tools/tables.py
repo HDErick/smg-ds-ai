@@ -6,8 +6,9 @@ import json, math, os, re, struct, sys
 ROOT, OUT = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(ROOT, "tools", "asset_construction"))
 import ui_lyt                                                                                # noqa: E402
+from buttons import doubled                                                                   # noqa: E402
 from common import Dump                                                                      # noqa: E402
-from galaxy import ORIG, bring_near, settings                                                          # noqa: E402
+from galaxy import ORIG, bring_near, settings, thwomps                                                          # noqa: E402
 from stages_galaxy import Galaxy                                                             # noqa: E402
 from ui_art import SHAPES, UI, ArtList, hide, index_px, name_plate, only, pieces_loose, pieces_strict, quant_cols, tiles_of, unit_cols   # noqa: E402
 from ui_data import Context                                                                  # noqa: E402
@@ -125,16 +126,26 @@ def facing(t):
     return [round(x * 16384 / long) for x in n] if long else [0, 16384, 0]
 
 
-def moving_parts(names, first_stage):
+PART_SOUNDS = {"KoopaVS1PartsMoveStepA": 1, "KoopaVS1PartsMoveStepB": 1, "KoopaVS1PartsRotateMoveStepA": 2, "KoopaVS1PartsRotateMoveStepB": 2}     # part_sounds in moving_parts.c
+
+
+def drop_rows(stage, found):
+    return ["    { { %d, %d, %d }, { %d, %d, %d }, { %d, %d, %d }, %s, %d, %d, %d, %d, %d }," % (*t["pos"], *t["up"], *t["front"], stage, t["height"], t["wait"], t["start"], t["scale"], t["missions"]) for t in found]
+
+
+def moving_parts(names, first_stage, dump):
     """The platforms of all new levels as C tables, from what galaxy.py found"""
     out = ["typedef struct { const uint8_t* figure; uint16_t first, count, attribute; int16_t reach, lo[3], hi[3]; uint8_t size; } PartShape;",
-           "typedef struct { int32_t pos[3]; int16_t up[3], front[3], shape, rail, turn, angle, stop, appear, start, second; uint8_t axis, again, wait, missions; } MovingPart;"]
+           "typedef struct { int32_t pos[3]; int16_t up[3], front[3], shape, rail, turn, angle, stop, appear, start, second; uint8_t axis, again, wait, missions, sound; } MovingPart;"]
+    carried, rides, drops = [], [], drop_rows("STAGE_BEACHBOWL", thwomps(Galaxy(dump, "HeavenlyBeachGalaxy").build()))
     solid, owns, shapes, places, firsts = [], [], [], [], [0]          # owns: attributes that single triangles have beside those of the whole
     for name in names:
         with open(os.path.join(OUT, name, "movers.json")) as f: found = json.load(f)
         for p in found["places"]:
             row = "    { { %d, %d, %d }, { %d, %d, %d }, { %d, %d, %d }, " % (*p["pos"], *p["up"], *p["front"])
-            places.append(row + ", ".join(str(v) for v in (p["shape"] + len(shapes), p["rail"], p["turn"], p["angle"], p["stop"], p["appear"], p["start"], p.get("second", -1), p["axis"], p["again"], p["wait"], p["missions"])) + " },")
+            places.append(row + ", ".join(str(v) for v in (p["shape"] + len(shapes), p["rail"], p["turn"], p["angle"], p["stop"], p["appear"], p["start"], p.get("second", -1), p["axis"], p["again"], p["wait"], p["missions"], PART_SOUNDS.get(p.get("name"), 0))) + " },")
+        carried += ["    { %d, %d, { %d, %d, %d } }," % (len(firsts) - 1, number, *at) for number, at in found.get("riders", ())]; rides.append(len(found.get("riders", ())))
+        drops += drop_rows(first_stage + len(firsts) - 1, found.get("thwomps", ()))
         for w in found["shapes"]:
             shapes.append("    { %s, %d, %d, %d, %d, { %d, %d, %d }, { %d, %d, %d }, %d }," % ("figure_" + w["figure"] if w["figure"] else "0", len(solid), len(w["solid"]), w["attribute"], w["reach"], *(f([t[a + 3 * k] for t in w["solid"] for k in range(3)] or [0]) for f in (min, max) for a in range(3)), w["size"])); solid += w["solid"]; owns += w.get("own", [0] * len(w["solid"]))
         firsts.append(len(places))
@@ -142,7 +153,10 @@ def moving_parts(names, first_stage):
     if len(solid) > 65535: sys.exit("too many solid triangles in the platforms that move")
     out += ["#define PART_STAGE_FIRST %d" % first_stage, "#define PARTS_MOST %d" % max(b - a for a, b in zip(firsts, firsts[1:])), "static const int16_t part_solid[][9] = {"]
     out += ["    { %s }," % ", ".join(map(str, t)) for t in solid] + ["};", "static const int16_t part_facing[][4] = {"] + ["    { %d, %d, %d, %d }," % (*facing(t), own) for t, own in zip(solid, owns)] + ["};", "static const PartShape part_shapes[] = {"] + shapes + ["};", "static const MovingPart moving_parts[] = {"]
-    return "\n".join(out + places + ["};", "static const uint16_t part_first[] = { %s };" % ", ".join(map(str, firsts))]) + "\n"
+    out += places + ["};", "static const uint16_t part_first[] = { %s };" % ", ".join(map(str, firsts)), "// Gravity that goes along with a platform: the level's number from PART_STAGE_FIRST on, the platform's, the middle of the gravity",
+                     "typedef struct { int16_t level, part; int32_t at[3]; } PartRider;", "#define RIDERS_MOST %d" % max([1, *rides]), "static const PartRider part_riders[] = {"] + (carried or ["    { -1, 0, { 0, 0, 0 } },"]) + ["};"]
+    out += ["typedef struct { int32_t pos[3]; int16_t up[3], front[3], stage, height, wait, start; uint8_t scale, missions; } Thwomp;", "static const Thwomp thwomps[] = {"] + drops + ["};"]
+    return "\n".join(out) + "\n"
 
 
 RING_STEP, RING_HALF, RING_WIDE = 400.0, 1200.0, 12        # units from row to row of a ring of water; half its width where a point of its path says 12
@@ -166,14 +180,15 @@ def rings(levels, first_stage, dump):
     names = {"start": "\u30b9\u30bf\u30fc\u30c8\u4f4d\u7f6e\uff08\u30b5\u30fc\u30d5\u30a3\u30f3\uff09", "warp": "\u30ef\u30fc\u30d7\u4f4d\u7f6e\uff08\u30b5\u30fc\u30d5\u30a3\u30f3\uff09",
              "after": "\u30ec\u30fc\u30b9\u7d42\u4e86\u5f8c\u4f4d\u7f6e", "coach": "\u30b3\u30fc\u30c1\u30ec\u30fc\u30b9\u7d42\u4e86\u5f8c\u4f4d\u7f6e"}      # places that the disc has names for
     for i, what in enumerate(levels.values()):
-        if "SurfRay" not in what.get("rides", ()): continue
+        race = "SurfRay" in what.get("rides", ())
+        if not race and not what.get("swim"): continue                                 # swim: only its water
         data = bring_near(Galaxy(dump, what["galaxy"]).build(), what); spot = {}
         for o in data["objects"]:
             if o["name"] != "GeneralPos": continue
             rx, ry = (math.radians(v) for v in o["world"]["rot"][:2]); x, y, z = math.cos(rx) * math.sin(ry), -math.sin(rx), math.cos(rx) * math.cos(ry); a = math.radians(o["world"]["rot"][2])
             front = (math.cos(a) * x - math.sin(a) * y, math.sin(a) * x + math.cos(a) * y, z); p = o["world"]["pos"]
             spot.update({k: "{ { %d, %d, %d }, { %d, %d, %d } }" % (-p[0], p[2], p[1], *(round(16384 * v) for v in (-front[0], front[2], front[1]))) for k, n in names.items() if n in o["fields"].values()})
-        spots.append("    { %d, %d, %s }," % (first_stage + i, what.get("limit", 0), ", ".join(".%s = %s" % s for s in sorted(spot.items()))))
+        if race: spots.append("    { %d, %d, %s }," % (first_stage + i, what.get("limit", 0), ", ".join(".%s = %s" % s for s in sorted(spot.items()))))
         for o in data["objects"]:
             if o["name"] not in ("OceanRing", "OceanRingAndFlag"): continue
             rail = data["rails"][o["rail"]]; fine = along(rail); closed = rail["closed"] == "CLOSE"; n = round(fine[-1][1] / RING_STEP); at, path = 0, []
@@ -181,7 +196,7 @@ def rings(levels, first_stage, dump):
                 while at < len(fine) - 2 and fine[at + 1][1] < k * fine[-1][1] / n: at += 1
                 (p, d, w), (q, e, v) = fine[at:at + 2]; t = min(1.0, (k * fine[-1][1] / n - d) / (e - d) if e > d else 0.0); path.append([x + (y - x) * t for x, y in zip(p, q)] + [RING_HALF * (w + (v - w) * t) / RING_WIDE])
             middle = [round((min(p[a] for p in path) + max(p[a] for p in path)) / 2) for a in range(3)]
-            for w in data["rails"]:                                                      # the race on it: from its first row to its last, one way or the other
+            for w in data["rails"] if race else ():                                      # the race on it: from its first row to its last, one way or the other
                 if w["args"][0] not in (3, 4) or w["closed"] == "CLOSE" or not closed: continue
                 near = lambda p: min(range(n), key=lambda k: math.dist(path[k][:3], p)); a, b, c = (near(w["points"][k]["pos"]) for k in (0, 1, -1)); way = 1 if (b - a) % n < n / 2 else -1
                 ways.append("    { %d, %d, %d, %d }," % (len(rows), a, (c - a) * way % n, way))
@@ -190,6 +205,29 @@ def rings(levels, first_stage, dump):
     return "\n".join(["#define RING_STEP %d" % RING_STEP, "typedef struct { int16_t stage; uint16_t first, count; int16_t closed, kind; int32_t at[3]; } RingCourse;", "static const RingCourse ring_courses[] = {"] + rows +
                      ["};", "typedef struct { int16_t course, start, rows, way; } RingRace;", "static const RingRace ring_races[] = {"] + ways + ["};",
                       "typedef struct { int32_t at[3]; int16_t front[3]; } SurfSpot;", "typedef struct { int16_t stage, limit; SurfSpot after, coach, start, warp; } SurfPlaces;", "static const SurfPlaces surf_places[] = {"] + spots + ["};", "static const int16_t ring_points[][4] = {"] + points + ["};"]) + "\n"
+
+
+def ocean_balls(levels, first_stage, dump):
+    """Seas that are a ball in space, for ocean_ring.c: where the middle is, and how far out the water goes"""
+    rows = ["    { %d, { %d, %d, %d }, %d }," % (first_stage + i, -o["world"]["pos"][0], o["world"]["pos"][2], o["world"]["pos"][1], round(100 * o["world"]["scale"][0])) for i, what in enumerate(levels.values()) if what.get("ocean")
+            for o in bring_near(Galaxy(dump, what["galaxy"]).build(), what)["objects"] if o["name"] == "OceanSphere"]
+    return "\n".join(["typedef struct { int16_t stage; int32_t at[3], radius; } OceanBall;", "static const OceanBall ocean_balls[] = {"] + rows + ["};"]) + "\n"
+
+
+def clean_places(levels, first_stage, dump):
+    """Where Mario stands before and after the robot's half minute (cleanup.c), and which of its texts (ROBOTS in scenes.py) it says there"""
+    names = {"before": "\u30d0\u30c8\u30eb\u30b7\u30c3\u30d7\u30fb\u30bf\u30a4\u30e0\u30a2\u30bf\u30c3\u30af\u524d\u4f4d\u7f6e", "after": "\u30d0\u30c8\u30eb\u30b7\u30c3\u30d7\u30fb\u30bf\u30a4\u30e0\u30a2\u30bf\u30c3\u30af\u5f8c\u4f4d\u7f6e"}; rows = []
+    for i, what in enumerate(levels.values()):
+        if what.get("hooks", {}).get("before_player") != "clean_tick": continue
+        spot = {}
+        for o in bring_near(Galaxy(dump, what["galaxy"]).build(), what)["objects"]:
+            if re.fullmatch("BombTimeAttack.*Planet", o["name"]): p = o["world"]["pos"]; spot["middle"] = ".middle = { %d, %d, %d }" % (-p[0], p[2], p[1])
+            if o["name"] != "GeneralPos": continue
+            rx, ry, rz = (math.radians(v) for v in o["world"]["rot"]); x, y, z = math.cos(rx) * math.sin(ry), -math.sin(rx), math.cos(rx) * math.cos(ry)
+            front = (math.cos(rz) * x - math.sin(rz) * y, math.sin(rz) * x + math.cos(rz) * y, z); p = o["world"]["pos"]
+            spot.update({k: ".%s = { { %d, %d, %d }, { %d, %d, %d } }" % (k, -p[0], p[2], p[1], *(round(16384 * v) for v in (-front[0], front[2], front[1]))) for k, n in names.items() if n in o["fields"].values()})
+        rows.append("    { %d, %d, %s }," % (first_stage + i, len(rows), ", ".join(spot[k] for k in (*names, "middle"))))
+    return "\n".join(["typedef struct { int16_t stage, texts; SurfSpot before, after; int32_t middle[3]; } CleanPlaces;", "static const CleanPlaces clean_places[] = {"] + rows + ["};"]) + "\n"
 
 
 def figure(folder, path, name):
@@ -211,7 +249,7 @@ def main():
     debug, intro = read(os.path.join(MADE, "ui", "debug_points_gen.h")), read(os.path.join(MADE, "game", "scenario_intro_gen.h"))
     stages = int(macro(main_header, "STAGE_COUNT")); lists = {k: macro(main_header, k).strip("{} ").split(", ") for k in ("STAGE_BLOBS", "STAGE_FAR_BLOBS", "STAGE_ROCK_DROPS", "STAGE_OCCLUDERS")}
     most = {k: int(macro(main_header, k)) for k in ("STAGE_MAX_TRIS", "STAGE_MAX_RANKS", "STAGE_MAX_POINTS", "STAGE_FAR_MAX_POINTS", "STAGE_MAX_OBJECTS", "STAGE_TEXTURE_LIMIT", "STAGE_MAX_LEAVES", "STAGE_MAX_HOME_LEAVES")}
-    lines, blobs, externs, slots, shared = [], [], [], {1: 0, 2: 0}, []       # shared: levels where missions share a bit
+    lines, blobs, externs, slots, shared, hidden = [], [], [], {1: 0, 2: 0}, [], []       # shared: levels where missions share a bit
     rows = {k: [] for k in ("galaxies", "missions", "names", "scenarios", "hooks", "levels", "render", "debug", "titles", "intros", "samples")}
     first_sample, intro_n = intro[intro.index("intro_samples[] = {"):].count("\n    {"), int(macro(intro, "INTRO_CAMERA_COUNT"))
 
@@ -252,6 +290,12 @@ def main():
             slots[2] = max(slots[2], ss.add("SS_ART_S_%s_%d" % (up, m), picture("ScenarioSelect", "Scenario", text, select), ss_title))
         hud.add("HUD_ART_T_%s_PLATE" % up, arts.add_canvas("plate", name_plate(ui, ui.msg["GalaxyNameShort_" + disc], 2), "plate"), hud_plate)
 
+        stars, placed = {}, Galaxy(dump, disc).build()["objects"]
+        for o in placed:
+            if o["name"] == "PowerStar": stars.setdefault(o["args"][0], set()).update(o["scenarios"] or [o["args"][0]])
+        begins = {m for o in placed if o["name"] == "Mario" and not o["fields"].get("MarioNo") for m in o["scenarios"] or range(1, n + 1)}
+        away = {m: min(found & begins or found) for m, found in stars.items() if 1 <= m <= n and not {m} <= found & begins}                                   # a star that lies only in another mission's version of the level
+        hidden += ["(stage) == STAGE_%s && (mission) == %d ? %d : " % (up, m, k) for m, k in sorted(away.items())]
         bits = read(os.path.join(OUT, name, "missions.txt")).split()
         if bits != [str(m) for m in range(1, n + 1)]: shared.append("(stage) == STAGE_%s ? \"%s\"[(mission) - 1] : " % (up, "".join("\\%s" % b for b in bits)))
         numbers = lambda values: "{" + ", ".join(map(str, values)) + "}"
@@ -275,6 +319,14 @@ def main():
     for name, pane, like in (("GOAL", "Goal", "GO"), ("TIMEUP", "TimeUp", "LOSE")):                                        # for the races that surf.c holds
         lay = only(ui.shadowed("Race"), [pane]); ui_lyt.set_text_recursive(lay, pane, ui.msg_text("Layout_Race" + pane))
         hud.add("HUD_ART_RACE" + name, arts.add_canvas("race", ui.render("Race", lay, [ui.anim("Race", pane, 60)]), "race"), hud.fields("HUD_ART_RACE" + like))
+    for i, name in enumerate(("YES", "NO")):                                                                                 # the two buttons under a question, one of them chosen (cleanup.c)
+        for m in ui.bundle("SelectButton")["layout"]["materials"]: m["double"] = m["name"] in doubled(bytes(ui_lyt.arc_find_suffix(dump.arc("LayoutData/SelectButton.arc"), ".brlyt")[0][1]))
+        lay = ui.shadowed("SelectButton"); ends = [("Left", "L"), ("Right", "R")]
+        for (pane, _), key in zip(ends, ("Yes", "No")): ui_lyt.set_text_recursive(lay, pane, ui.msg_text("Select_BombTimeAttackLv1_" + key))
+        anim, at = ui.anim("SelectButton", "ButtonSelectIn"); pane, letter = ends[i]
+        mine = lambda c: c.startswith(pane) or c.startswith((letter + "Button", "Pic" + letter, "Sha" + letter, "Txt" + letter))
+        states = [ui.anim("SelectButton", "ButtonAppear"), ui.anim("SelectButton", "ButtonWait"), ({**anim, "contents": [c for c in anim["contents"] if mine(c["name"])]}, at)]
+        like = hud.fields("HUD_ART_T_TOOBAD"); like[2] = 9; hud.add("HUD_ART_ASK_" + name, arts.add_canvas("ask", ui.render("SelectButton", lay, states), "ask"), like)
     lay = ui.shadowed("PlayerLeft"); ui_lyt.set_text_recursive(lay, "Counter", ""); hide(lay, "CenterPlayerLeft")             # Luigi's head next to the lives
     art = arts.add_canvas("luigi", ui.render("PlayerLeft", lay, [ui.anim("PlayerLeft", "Appear"), ui.anim("PlayerLeft", "Luigi", 2)]), "luigi"); like = hud.fields("HUD_ART_MARIO")
     colours = unit_cols(quant_cols([tuple(art.px[i:i + 3]) for i in range(0, len(art.px), 4) if art.px[i + 3]], 15)); tiles = tiles_of(index_px(art, colours), art.w, art.h, 0, 0, 32, 16)
@@ -295,10 +347,11 @@ def main():
     drawn = {name: what.get("figures", 24) for name, what in choice["levels"].items()}                  # objects drawn at once
     lines += ["#define NEW_FIGURES(stage) (%s24)" % "".join("(stage) == STAGE_%s ? %d : " % (n.upper(), v) for n, v in drawn.items() if v != 24), "#define NEW_FIGURES_MOST %d" % max([24, *drawn.values()])]
     lines.append("#define MISSION_BIT(stage, mission) ((mission) < 1 ? (mission) : %s(mission))" % "".join(shared))
+    lines.append("#define HIDDEN_IN(stage, mission) (%s(mission))" % "".join(hidden))
     for k in ("galaxies", "missions", "names", "scenarios", "hooks", "levels"): lines.append("#define NEW_%s %s" % (k.upper(), " \\\n    ".join([""] + rows[k])))
     write("galaxies_gen.h", "// Made by tools/tables.py from galaxies.json. Goes right after assets_gen.h.\n" + "\n".join(lines) + "\n")
-    write("movers_gen.h", "// Made by tools/tables.py: platforms that move, turn or appear\n" + moving_parts(choice["levels"], stages))
-    write("rides_gen.h", "// Made by tools/tables.py: the rings of water and the races on them\n" + rings(choice["levels"], stages, dump))
+    write("movers_gen.h", "// Made by tools/tables.py: platforms that move, turn or appear\n" + moving_parts(choice["levels"], stages, dump))
+    write("rides_gen.h", "// Made by tools/tables.py: the rings of water and the races on them\n" + rings(choice["levels"], stages, dump) + clean_places(choice["levels"], stages, dump) + ocean_balls(choice["levels"], stages, dump))
     write("levels_gen.h", "// Made by tools/tables.py: the new levels for render.c\n#define NEW_LEVELS %s\n" % " ".join(rows["render"]))
 
     text = ss.text().replace("uint8_t first, count, bank, slot;", "uint16_t first; uint8_t count, bank, slot;")

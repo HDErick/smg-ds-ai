@@ -123,7 +123,21 @@ static bool ring_spot(v3 p, RingSpot* s, const RingSpot* hint){
     s->surface = v3_add(p, v3_scale14(up, s->depth));
     return s->depth >= 0 && s->depth < s->half + FX(100) && fx_abs(s->across) < s->half && on >= -FX(200) && on <= length + FX(200);
 }
+static const OceanBall* ocean_ball(void){
+    for(unsigned i = 0; i < sizeof ocean_balls / sizeof *ocean_balls; i++) if(ocean_balls[i].stage == g_game.stage_index) return &ocean_balls[i];
+    return NULL;
+}
 static bool ocean_ring_water(v3 p, WaterSample* sample){     // for water_query_raw in water.c
+    const OceanBall* ball = ocean_ball();
+    if(ball){
+        v3 middle = V3(ball->at[0], ball->at[1], ball->at[2]), d = v3_sub(p, middle);
+        if(fx_abs(d.x) > ball->radius || fx_abs(d.y) > ball->radius || fx_abs(d.z) > ball->radius) return false;
+        v3 out = v3_direction14(d, V3(0, 0, N14_ONE));
+        fx depth = ball->radius - v3_length_exact(d);
+        if(depth < 0) return false;
+        if(sample) *sample = (WaterSample){v3_add(middle, v3_scale14(out, ball->radius)), out, depth, false};
+        return true;
+    }
     RingSpot s;
     if(!g_ring_n || g_ring[0].course->stage != g_game.stage_index || !ring_spot(p, &s, NULL)) return false;
     if(sample) *sample = (WaterSample){s.surface, s.normal, s.depth, false};
@@ -247,11 +261,80 @@ static void ring_flag(const RingRow* row, bool left, v3 middle, int number){
     }
     gx_ring_strip(a, b, 3, 0, 64 * 16);
 }
+// The sea in a bowl (Beach Bowl): a round surface with finer pieces around Mario. The original has 24 x 24 pieces of 200 units around him, with the
+// same two waves, but only half as high here, as Mario swims at the level of the calm sea
+#define SEA_LINES 15
+static int sea_opacity(void);
+static void bowl_sea_draw(void){
+    static const int16_t lines[SEA_LINES] = {-14400, -6000, -4200, -2900, -1900, -1100, -500, 0, 500, 1100, 1900, 2900, 4200, 6000, 14400};
+    static GxRingPoint row[2][SEA_LINES] EWRAM_BSS;
+    if(g_game.camera_underwater || level_has(LEVEL_OCEAN_BOWL)) return;
+    const WaterVolume* w = NULL;
+    for(unsigned i = 0; i < sizeof water_volumes / sizeof water_volumes[0]; i++) if(water_volumes[i].kind == 3 && water_volumes[i].stage == g_game.stage_index) w = &water_volumes[i];
+    if(!w) return;
+    v3 at = V3(w->origin[0], w->origin[1], w->origin[2]), d = v3_sub(g_game.player.figure.position, at), eye = g_game.camera.position;
+    fx radius = w->size[0];
+    if(fx_abs(d.x) > radius + FX(9000) || fx_abs(d.y) > radius + FX(9000) || fx_abs(d.z) > radius + FX(9000)) return;
+    int x0 = fx_clamp(d.x, -radius, radius) / 500 * 500, y0 = fx_clamp(d.y, -radius, radius) / 500 * 500, last = 0, last_t = 0;
+    int drift = (int)(g_game.tick * 3 % 4096);
+    fx turn = (fx)(((int64_t)g_game.tick * 2621) >> 8) % FX_TAU;                    // 0.04 a tick
+    v3 off = v3_sub(at, eye);
+    gx_sea_begin(&eye.x, sea_picture, sea_colours, sea_opacity());
+    gx_ring_look(GX_RING_WATER);
+    for(int j = 0, now = 0; j < SEA_LINES; j++){
+        int y = fx_clamp(y0 + lines[j], -radius, radius), wide = (int)isqrt64((int64_t)radius * radius - (int64_t)y * y), t = y * 2 + drift;
+        if(j && y == last) continue;
+        for(int i = 0; i < SEA_LINES; i++){
+            int x = fx_clamp(x0 + lines[i], -wide, wide), far = fx_max(fx_abs(x - x0), fx_abs(y - y0)), strong = fx_clamp((3400 - far) / 6, 0, 256);
+            fx a = (fx)(((int64_t)(x + y) * 197) >> 8), b = (fx)(((int64_t)y * 197) >> 8);
+            int high = strong * (15 * fx_sin((a - turn) % FX_TAU) + 20 * fx_sin((b - turn) % FX_TAU)) >> 16, light = 27 + high / 9;
+            ring_point(&row[now][i], V3(x, y, high), off, x * 2 + drift, (uint16_t)(light | light << 5 | 31 << 10));
+        }
+        if(j) gx_ring_strip(row[now ^ 1], row[now], SEA_LINES, last_t, t);
+        last = y; last_t = t; now ^= 1;
+    }
+    gx_ring_end();
+}
+// A sea that is a ball, from outside: the half that faces the camera
+static void ball_sea_draw(void){
+    enum { ROUND = 13, DOWN = 9 };
+    static GxRingPoint row[2][ROUND] EWRAM_BSS;
+    const OceanBall* ball = ocean_ball();
+    if(!ball || g_game.camera_underwater) return;
+    v3 middle = V3(ball->at[0], ball->at[1], ball->at[2]), eye = g_game.camera.position, off = v3_sub(middle, eye);
+    fx far = v3_length_exact(off);
+    int drift = (int)(g_game.tick * 3 % 4096);
+    gx_sea_begin(&eye.x, sea_picture, sea_colours, 21);
+    gx_ring_look(GX_RING_WATER);
+    bool seen[2][ROUND];
+    for(int j = 0, now = 0; j < DOWN; j++, now ^= 1){
+        fx down = FX_TAU / 2 * j / (DOWN - 1), high = fx_cos(down), wide = fx_sin(down);
+        for(int i = 0; i < ROUND; i++){
+            fx turn = (fx)(FX_TAU * i / (ROUND - 1)) % FX_TAU;
+            v3 out = V3((fx)((int64_t)wide * fx_cos(turn) >> 2), (fx)((int64_t)wide * fx_sin(turn) >> 2), high * 64);
+            v3 p = v3_scale14(out, ball->radius);
+            seen[now][i] = -v3_dot14(off, out) > ball->radius - FX(900) || far < ball->radius;          // on this side
+            ring_point(&row[now][i], p, off, i * 1024 + drift, (uint16_t)(27 | 27 << 5 | 31 << 10));
+        }
+        if(!j) continue;
+        for(int i = 0, n; i < ROUND - 1; i += n ? n : 1){
+            for(n = 0; i + n < ROUND && (seen[0][i + n] || seen[1][i + n]); n++){}
+            if(n > 1) gx_ring_strip(&row[now ^ 1][i], &row[now][i], n, (j - 1) * 1024 + drift, j * 1024 + drift);
+        }
+    }
+    gx_ring_end();
+}
 static int ring_step(const RingRow* row, v3 eye, int from_player){          // longer pieces far away
     if(from_player < RING_FINE) return 1;
     v3 d = v3_sub(row->at, eye);
     fx far = fx_max(fx_max(fx_abs(d.x), fx_abs(d.y)), fx_abs(d.z));
     return far < FX(7000) ? 1 : far < FX(14000) ? 2 : far < FX(28000) ? 4 : 6;
+}
+// The original's camera dives with Mario. Here it may stay above him, and he has to be seen: the deeper he is, the clearer the surface
+static int sea_opacity(void){
+    WaterSample w;
+    if(!water_query(g_game.player.figure.position, g_game.player.gravity_up, &w)) return 21;
+    return fx_clamp(21 - (w.depth - FX(130)) / 16, 7, 21);
 }
 static void ocean_rings_draw(const CameraView* view){        // before the level: if a picture gets too full, it is the far ends of that which go
 #ifdef NO_RING
@@ -260,7 +343,8 @@ static void ocean_rings_draw(const CameraView* view){        // before the level
     if(!g_ring_n || g_ring[0].course->stage != g_game.stage_index) return;
     v3 eye = g_game.camera.position, middle = eye;
     ring_edges(view);
-    gx_ring_begin(&middle.x);
+    if(g_ring[0].course->kind > 0) gx_sea_begin(&middle.x, sea_picture, sea_colours, sea_opacity());
+    else gx_ring_begin(&middle.x);
     for(int n = 0; n < g_ring_n; n++){
         const Ring* r = &g_ring[n];
         int32_t far;

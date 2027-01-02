@@ -13,7 +13,7 @@ static bool garden_init(Actor* a, const StageObject* o){
     if(a->type == OBJ_MOGUCCHI || a->type == OBJ_PICKETSWITCHBIG || a->type == OBJ_ARROWSWITCH) return dig_planet_init(a, o);
     return false;
 }
-static void garden_figure(const Actor* a, Figure* f){ if(a->type == OBJ_ARROWSWITCH || a->type == OBJ_PICKETSWITCHBIG || a->type == OBJ_MOGUCCHI) f->local_yaw = dig_planet_yaw(a); }
+static void garden_figure(const Actor* a, Figure* f){ if(a->type == OBJ_BAZOOKA || a->type == OBJ_ELBAZOOKA) gunner_pose(a, f); if(a->type == OBJ_ARROWSWITCH || a->type == OBJ_PICKETSWITCHBIG || a->type == OBJ_MOGUCCHI) f->local_yaw = dig_planet_yaw(a); }
 static bool garden_think(Actor* a){
     if(!garden_kind(a->type)) return false;
     honey_kind_think(a);

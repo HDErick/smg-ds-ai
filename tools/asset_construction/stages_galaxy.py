@@ -306,6 +306,15 @@ def g2v(v):
     return [0.0 - v[0], 0.0 + v[2], 0.0 + v[1]]
 
 
+def cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def unit(v):
+    n = sum(x * x for x in v) ** 0.5 or 1.0
+    return [x / n for x in v]
+
+
 def g2p(v):
     return [x / GAME_UNIT for x in g2v(v)]
 
@@ -619,6 +628,17 @@ class GalaxyLines:
             off = [dist * (cos(ax) * sin(ay)), dist * sin(ax), dist * (cos(ax) * cos(ay))]
             o += ["wpoint=%s" % fmt_csv(zpoint(wpoint)), "offset=%s" % fmt_csv(div(zdir(off))),
                   "up=%s" % fmt_csv(zdir(up))]
+        elif t == "CAM_TYPE_2D_SLIDE":              # looks across a line and slides along it with Mario
+            side = unit(axis) if any(abs(x) > 1e-3 for x in axis) else [1.0, 0.0, 0.0]
+            across = cross(side, unit(vec("up", (0, 1, 0))))
+            if not any(abs(x) > 1e-3 for x in across):
+                across = cross(side, [0.0, 1.0, 0.0] if abs(side[1]) < 0.9 else [0.0, 0.0, 1.0])
+            front = unit(across)
+            tall = unit(cross(front, side))
+            turn = radians(angle_a)
+            side = [cos(turn) * s + sin(turn) * u for s, u in zip(side, tall)]
+            o += ["wpoint=%s" % fmt_csv(zpoint(wpoint)), "offset=%s" % fmt_csv(div(zdir([dist * x for x in front]))),
+                  "axis=%s" % fmt_csv(zdir(side)), "up=%s" % fmt_csv(zdir(tall))]
         elif t == "CAM_TYPE_EYEPOS_FIX":
             o.append("wpoint=%s" % fmt_csv(zpoint(wpoint)))
         elif t in ("CAM_TYPE_WONDER_PLANET", "CAM_TYPE_FOLLOW", "CAM_TYPE_MEDIAN_PLANET",

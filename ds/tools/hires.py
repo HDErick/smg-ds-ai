@@ -325,6 +325,20 @@ def fit(name, targets, frames, rest_sources, rest_targets, source_bones, target_
     return [l for l, _ in done], [sorted(e)[int(len(e) * 0.97)] ** 0.5 for _, e in done]      # and how far each strays, but for its worst moments
 
 
+def fit_rigid(name, targets, frames, rest_sources, rest_targets, source_bones, target_bones):
+    """The same for stiff pieces that the game may also bend (bosses.corners): only the four points of its own bone"""
+    out, worst, most = [], 0.0, 0.0
+    for t, p in enumerate(rest_targets):
+        mine = [i for i, b in enumerate(source_bones) if b == target_bones[t]]; o, *axes = [rest_sources[i] for i in mine]
+        x, y, z = (sub(a, o) for a in axes); d = sub(p, o); det = dot(x, cross(y, z)); w = [dot(d, cross(y, z)) / det, dot(x, cross(d, z)) / det, dot(x, cross(y, d)) / det]
+        q = [round(v * 4096) for v in w]; most = max([most] + [abs(v) for v in w])
+        out.append([(mine[0], 4096 - sum(q))] + list(zip(mine[1:], q)) + [(mine[0], 0)] * (LINKS - 4))
+        for f in range(0, len(frames), 5):
+            got = [sum(frames[f][i][k] * v for i, v in out[-1]) / 4096 for k in range(3)]; worst = max(worst, math.dist(got, targets[f][t]))
+    if most > 7.9: sys.exit("%s: a share of %.1f does not fit" % (name, most))
+    print("%s: stiff pieces, %.1f mm off at worst, shares up to %.1f" % (name, 1000 * worst, most)); return out, None
+
+
 # --- Mario, with and without his bee suit, and his ghost -------------------------------------------------------------
 # materials: 0 body, 1 cap, 2 eyelids, 3 4 eyeballs (both painted onto the face), 5 face, then hair and hands; the bee has a fur collar before those
 # small pieces that would vanish among the rest: material, where they lie in its picture, triangles of each
@@ -550,9 +564,6 @@ FITTED = {
     # Major Burrows. 0 skin, 1 eyes, 2 to 5 faces (angry, careless, crying, normal), 6 helmet, 7 claws, 8 fur, 9 to 12 fur around the faces
     "dodoryu": dict(target=780, light=(1.25, 0), importance={1: 6.0, 5: 1.5}, pictures=[("FurDodoryuBody_Mat_vBody", 128, 128), ("FurDodoryuFaceNormal_Mat_vBody", 64, 64), ("DodoryuEye.1", 32, 32)],
                     image_of={0: 0, 1: 2, 5: 1, 6: 0, 7: 0, 8: 0, 12: 1}),
-    # Kamella. 0 robe, 1 skin, 2 beak and claws, 3 hem, 8 jewel of the staff, 9 staff
-    "bosskameck": dict(target=730, light=(1.4, 8), importance={1: 1.5, 2: 1.5, 9: 0.6}, pictures=[("BossKameckBody", 128, 128), ("kameck_stick1", 32, 32)],
-                       image_of={0: 0, 1: 0, 2: 0, 3: 0, 8: -1, 9: 1}, tint={8: (0.9, 0.1, 0.1)}),
 }
 HIDE = 0xFFFFFFFF             # instead of a texture: not in this look
 
@@ -656,16 +667,16 @@ def paint_and_write(name, this, mesh, used, links, sources, files):
             (round(c[2][0] * w * 16) & 0xFFFF) | (round(c[2][1] * h * 16) & 0xFFFF) << 16
     only, light = this.get("only", {}), this.get("shade", (0.80, 0.17, 0.09))           # all around, from above, from the front
     for i, look in sorted({(image_of[f[0][1]], only.get(f[0][1], -1)) for f in mesh.faces}):
-        groups.append(([words[i] if look in (-1, k) else HIDE for k in range(looks)],
+        groups.append(([words[this.get("swap", {}).get(i, i) if k else i] if look in (-1, k) else HIDE for k in range(looks)],
                        strips([tuple(corner(c) for c in f) for f in mesh.faces if (image_of[f[0][1]], only.get(f[0][1], -1)) == (i, look)])))
-    if len(used) > (832 if name == "bowser" else 480) or sources > 256: sys.exit("%s: too many points" % name)
+    if len(used) > ({"bowser": 832, "kingfin": 1100}.get(name, 480)) or sources > 256: sys.exit("%s: too many points" % name)
     blob = b"".join(struct.pack("<%dI" % LINKS, *((w & 0xFFFF) << 16 | i * 8 for i, w in l)) for l in links)
     write(name, [None] * len(used), blob, sources, groups, texels, struct.pack("<256H", *([0] + [rgb15([x / 255 for x in c]) for c in palette] + [0] * (255 - len(palette)))), looks)
 
 
 # --- the bosses that only the DS version has (bosses.py) ---------------------------------------------------------------
 def animated(name):
-    this = dict(B.BOSSES[name]); skeleton = B.Skeleton(dump, this["model"], this.get("rider"), this.get("moves")); mesh = skeleton.mesh(sys.modules[__name__]); mesh.faces = [f for f in mesh.faces if f[0][1] not in this.get("leave", ())]; first = len(mesh.faces)
+    this = dict(B.BOSSES[name]); skeleton = B.skeleton_of(dump, name); mesh = skeleton.mesh(sys.modules[__name__]); mesh.faces = [f for f in mesh.faces if f[0][1] not in this.get("leave", ())]; first = len(mesh.faces)
     even = this.get("even", {})                             # the picture laid on by place, over so many units: no seams, so fewer triangles do
     mesh.faces = [tuple((p, m, (round((mesh.pos[p][0] * 0.6 + mesh.pos[p][2]) / even[m], 4), round(-mesh.pos[p][1] / even[m], 4)) if m in even else uv) for p, m, uv in f) for f in mesh.faces]
     if "crumbs" in this: mesh.faces = B.without_crumbs(mesh.faces, mesh.pos, *this["crumbs"])
@@ -675,7 +686,7 @@ def animated(name):
         px, w, h = pic("MarioFace"); this["painted"] = {"MarioFace": painted_face(mesh, px, {2: pic("mario_eyeLid.0"), 3: pic("MarioEyeBall"), 4: pic("MarioEyeBall")}, w, h)}
         mesh.faces = [f for f in mesh.faces if f[0][1] not in (2, 3, 4)]; small = details(mesh, LUIGI_DETAILS if "luigi" in name else DETAILS)
     mesh.faces = [tuple((p, m, round_it(mesh.normal[p]) if m in mirror else uv) for p, m, uv in f) for f in mesh.faces]
-    names = [n for n, _, _ in this["pictures"]]; this["image_of"] = {m: names.index(mirror.get(m) or skeleton.picture(m)) for m in {f[0][1] for f in mesh.faces + small}}
+    names = [n for n, _, _ in this["pictures"]]; this["image_of"] = {m: -1 if m in this.get("flat", ()) else names.index(mirror.get(m) or skeleton.picture(m)) for m in {f[0][1] for f in mesh.faces + small}}
     mesh.simplify(this["target"], 60.0, this["importance"]); mesh.faces += small; used = sorted({c[0] for f in mesh.faces for c in f}); per = {}
     for f in mesh.faces: per[f[0][1]] = per.get(f[0][1], 0) + 1
     print("%s: %d of %d triangles, %d points; per material %s" % (name, len(mesh.faces), first, len(used), sorted(per.items())))
@@ -684,7 +695,7 @@ def animated(name):
     load = lambda n: [tuple(map(float, l.split()[1:4])) for l in open(os.path.join(folder, n + ".obj")) if l.startswith("v ")]
     poses = made["poses"][::max(1, len(made["poses"]) // 90)]; small = lambda p: tuple(x * SCALE for x in p)
     targets = [[small(B.placed(pose, mesh.skin[p], mesh.pos[p])) for p in used] for pose in (skeleton.pose(clip, frame) for _, clip, frame in poses)]
-    rest = load(name); links, _ = fit(name, targets, [load(n) for n, _, _ in poses], rest, [small(mesh.pos[p]) for p in used], made["bones"], [max((w, j) for j, w in mesh.skin[p].items())[1] for p in used])
+    rest = load(name); links, _ = (fit_rigid if this.get("rigid") else fit)(name, targets, [load(n) for n, _, _ in poses], rest, [small(mesh.pos[p]) for p in used], made["bones"], [max((w, j) for j, w in mesh.skin[p].items())[1] for p in used])
     paint_and_write(name, this, mesh, used, links, len(rest), skeleton.pictures())
 
 

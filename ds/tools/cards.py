@@ -13,6 +13,7 @@ import light                                                                    
 # name here: model, its shapes
 # and two that are round, seen through: the glass of the rolling ball (its material; the star inside is a figure), and the big bubble, which has no model
 GLASS = {"glass": ("Tamakoro", (3,), 150), "bubble": ("BigBubble", None, 150)}
+FLAGS = {"flag": "Flag", "golf": "FlagTamakoro"}                 # cloth, for gx_cloth: the whole picture, solid
 CARDS = {"hole": ("BlackHole", (0,)), "whirl": ("BlackHoleRange", (0,)), "ember": ("FireBarBall", (0, 1))}
 SIZE, FINER = 64, 2           # pixels, and samples along each of their sides
 
@@ -130,6 +131,23 @@ def reduced(pixels, most):
     return texels, [round(m[0] * 31) | round(m[1] * 31) << 5 | round(m[2] * 31) << 10 for m in middle]
 
 
+def sea(shelf):
+    """The surface of the sea for gx_ring_*, 128 x 128 of 4 colours that repeat without a seam: as in oceanring() of hires.py, but a quarter as large"""
+    pack, files = shelf.get("WaterWave"); w, h, px = G.Texture(pack.get(files["water.bti"]), 0).levels[0]; n = 128
+    dot = lambda x, y: px[(y * h // n % h * w + x * w // n % w) * 4] / 255
+    level = [(dot(x, y) + dot(x + 47, y + 29)) / 2 for y in range(n) for x in range(n)]
+    def wide(v):                                                     # rows become columns
+        return [sum(v[y * n + (x + k) % n] for k in range(-12, 12, 2)) / 12 for x in range(n) for y in range(n)]
+    level = [a - 0.75 * b for a, b in zip(level, wide(wide(level)))]; order = sorted(level); low, high = order[len(order) * 45 // 100], order[len(order) * 995 // 1000]
+    v = [min(3, max(0, round((a - low) / (high - low) * 3))) for a in level]
+    colours = [sum(round(c * 31) << 5 * k for k, c in enumerate(q)) for q in ((0.03, 0.50, 0.78), (0.14, 0.64, 0.88), (0.45, 0.85, 0.97), (0.93, 1.0, 1.0))]
+    return bytes(v[i] | v[i + 1] << 2 | v[i + 2] << 4 | v[i + 3] << 6 for i in range(0, n * n, 4)), colours
+
+
+def cloth(text, name, texels, colours):
+    text.append("static const uint8_t cloth_picture_%s[] __attribute__((aligned(4))) = {%s};\nstatic const uint16_t cloth_colours_%s[] = {%s};\n" % (name, ",".join(map(str, texels)), name, ",".join(map(str, colours))))
+
+
 def main():
     out, disc = sys.argv[2], sys.argv[3]; shelf = G.Shelf(disc); text = ["// Made by tools/cards.py\n"]; rows = []
     for name, (model, shapes, *round_one) in {**CARDS, **GLASS}.items():
@@ -145,6 +163,14 @@ def main():
             rgba = b"".join(b"\0" + b"".join(bytes([(colours[t & 31] >> 5 * k & 31) * 255 // 31 * (t >> 5) // 7 + (90 if (x // 8 + y // 8) % 2 else 50) * (7 - (t >> 5)) // 7 for k in range(3)]) for x, t in enumerate(texels[y * SIZE:y * SIZE + SIZE])) for y in range(SIZE))
             part = lambda k, b: struct.pack(">I", len(b)) + k + b + struct.pack(">I", zlib.crc32(k + b))
             with open(os.path.join(sys.argv[4], "card_%s.png" % name), "wb") as f: f.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">2I5B", SIZE, SIZE, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rgba)) + part(b"IEND", b""))
+    for name, arc in FLAGS.items():
+        pack, files = shelf.get(arc); t = G.Texture(pack.get(files[arc.lower() + ".bti"]), 0)
+        texels, colours = reduced([[*t.average((x + 0.5) / SIZE, (y + 0.5) / SIZE, 1 / SIZE, 1 / SIZE)[:3], 1.0] for y in range(SIZE) for x in range(SIZE)], 7)
+        cloth(text, name, texels, colours); print("%s: %s, cloth" % (name, arc))
+    pack, files = shelf.get("SpiderThread"); t = G.Texture(pack.get(files["spiderthread.bti"]), 0)                 # the thread of a web: along the strip, without the clear edges at its sides
+    texels, colours = reduced([[v * q[3] for v in q[:3]] + [q[3]] for y in range(SIZE) for x in range(SIZE) for q in [t.average(0.25 + 0.5 * (y + 0.5) / SIZE, (x + 0.5) / SIZE, 0.5 / SIZE, 1 / SIZE)]], 6); cloth(text, "thread", texels, colours)
+    texels, colours = sea(shelf); print("sea: %d bytes" % len(texels))
+    text.append("static const uint8_t sea_picture[] __attribute__((aligned(4))) = {%s};\nstatic const uint16_t sea_colours[] = {%s};\n" % (",".join(map(str, texels)), ",".join(map(str, colours))))
     text.append("enum { %s };\nstatic const struct { const uint8_t* picture; const uint16_t* colours; int reach; } cards[] = {%s};\n" % (", ".join("CARD_" + n.upper() for n in (*CARDS, *GLASS)), ", ".join(rows)))
     with open(os.path.join(out, "gen", "cards_gen.h"), "w") as f: f.write("".join(text))
 

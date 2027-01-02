@@ -1,3 +1,14 @@
 {
-  "bowser1_meet": {"figure": "bowser", "clip": "meet", "sheet": "demokoopavs1start", "mario": ["bowser1", 4, 340], "messages": "KoopaBattleVs1BossZone_DemoKoopaVs1Start%03d"}
+  "bowser1_meet": {"figure": "bowser", "clip": "meet", "sheet": "demokoopavs1start", "mario": ["bowser1", 4, 340], "messages": "KoopaBattleVs1BossZone_DemoKoopaVs1Start%03d"},
+  "bowser1_down": {"figure": "bowser", "clip": "beaten", "sheet": "demokoopavs1down", "mario": ["bowser1down", 4, 299], "messages": "KoopaBattleVs1BossZone_DemoKoopaVs1Down%03d", "quiet": 180},
+  "bowser2_meet": {"figure": "bowser", "clip": "meet2", "sheet": "demokoopavs2start", "mario": ["bowser2", 4, 210], "messages": "KoopaBattleVs2BossZone_DemoKoopaVs2Start%03d"},
+  "bowser2_down": {"figure": "bowser", "clip": "beaten", "sheet": "demokoopavs1down", "tables": "demokoopavs2down", "mario": ["bowser1down", 4, 299], "messages": "KoopaBattleVs2BossZone_DemoKoopaVs2Down%03d"},
+  "bowser3_peach": {"figure": "bowser", "clip": "wait", "at": [0, 0, 0], "sheet": "demokoopameetpeach", "camera": "KoopaJr", "mario": ["bowser3peach", 4, 294], "messages": "KoopaBattleVs3BossZone_DemoKoopaMeetPeach%03d", "others": {"koopajrship": "meet", "koopajr": "meet", "peach": "meet"}},
+  "bowser3_stairs": {"figure": "bowser", "clip": "stairs", "sheet": "demokoopabattlestairsvs3start", "parts": [[200, 0]], "others": {"koopajrship": "stairs", "koopajr": "stairs", "peach": "stairs", "meteor 1": "demokoopabattlestairsvs3start01", "meteor 2": "demokoopabattlestairsvs3start02", "meteor 3": "demokoopabattlestairsvs3start03"}},
+  "bowser3_meet": {"figure": "bowser", "clip": "meet3", "sheet": "demokoopavs3start", "mario": ["bowser3", 4, 415], "messages": "KoopaBattleVs3BossZone_DemoKoopaVs3Start%03d", "others": {"koopajrship": "meet3", "koopajr": "meet3", "peach": "meet3"}},
+  "bowser3_fall": {"figure": "bowser", "clip": "fall", "sheet": "demokoopafall", "parts": [[163, 0]], "mario": ["bowser3fall", 3, 55]},
+  "bowser3_sun": {"figure": "bowser", "clip": "sun", "sheet": "demokoopafallsun", "parts": [[505, 0]], "music": [[0, null, 120], [250, "BOSS_KOOPA_FINAL", 0]], "mario": ["bowser3sun", 3, 169]},
+  "bowser3_down": {"figure": "bowser", "clip": "beaten3", "sheet": "demokoopavs3down", "gone": 1056, "parts": [[440, 0], [120, 0], [860, 0]], "music": [[0, null, 10]], "mario": ["bowser3down", 4, 355]},
+  "bowser3_wait": {"figure": "bowser", "clip": "wait", "at": [0, 0, -900], "sheet": "demokoopavs3wait", "idle": true, "parts": [[300, 0]], "others": {"koopajrship": "wait", "koopajr": "wait", "peach": "wait"}},
+  "bowser1_stairs": {"figure": "bowser", "clip": "stairs1", "sheet": "demobattlestairsstart", "parts": [[339, 0]], "music": [[0, null, 60], [338, "GALAXY_15_HURRY", 0]]}
 }

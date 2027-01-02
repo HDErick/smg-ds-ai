@@ -27,7 +27,7 @@ star in place, because the boss, race or character that brings it is missing. Th
 | 14: models: a choice of versions, and a detailed Luigi | **built** on 2026-12-28 (melonDS): Luigi as detailed as Mario, and the page in the test ROM; the owner's 235 choices are applied. Open: Luigi's own voice and way of moving, figures that need the original's skeleton |
 | 15: every sound effect of the original, Bowser first | **in progress**: lasting sounds and sounds with a place work, 172 more sounds come straight from the disc by name, among them all of Bowser's. Still a large job: about 3,100 on the disc. Luigi has Mario's voice |
 | 16: back to the originals: what was designed for this port is replaced by the game's own | **mostly done**: surfing, star ball, bubble, Bowser, all skies. Open: cages, chief and rabbits in Gateway, the added sling stars, the other bosses' rules |
-| 17: the scenes inside the game | **begun** on 2026-12-30: converter and player are in, and Bowser's first fight has its opening scene (melonDS). Next in line: his defeat, his other two fights, the other bosses |
+| 17: the scenes inside the game | **begun** on 2026-12-30: converter and player are in, and all three of Bowser's fights have their scenes, the attacks on the stairs included, and so have Kamella and Tarantox in Space Junk (melonDS). Next in line: the other bosses |
 
 The numbers are not an order: 12 and 13 belong to finishing the galaxies (step 8).
 
@@ -41,14 +41,18 @@ The numbers are not an order: 12 and 13 belong to finishing the galaxies (step 8
 5. ~~The star ball and the bubble (step 16)~~, built on 2026-12-29 in melonDS
 6. ~~Boo Mario and Spring Mario (step 12)~~, built on 2026-12-29 in melonDS
 7. **Under way:** the galaxies one by one, each with everything it has on the disc: enemies, objects, missions, sounds (step 8 and the last table)
-8. **Under way:** the scenes inside the game, bosses first (step 17). Moved forward by the owner on 2026-12-30; the opening of Bowser's first fight is in
+8. **Under way:** the scenes inside the game, bosses first (step 17). Moved forward by the owner on 2026-12-30; Bowser's first two fights have their opening and his defeat
 
 Proposed within point 7, most urgent first (2026-12-30):
 
 - ~~the ground that is missing in Dreadnought 1~~, done on 2026-12-30
 - ~~room in RAM for more code~~, done on 2026-12-30 ("Room" under "Known limitations")
-- the missions whose star still lies there from the start: Kamella and Tarantox in Space Junk, the garbage robot in Battlerock and Dreadnought, Kingfin in
-  Bonefin, the Undergrunt Gunner in Gold Leaf and Toy Time, and so on; the list is under "Known limitations"
+- ~~Kamella and Tarantox in Space Junk~~, done on 2026-12-31
+- the missions whose star still lies there from the start: the garbage robot in Battlerock and Dreadnought, Kingfin in
+  Bonefin, the Undergrunt Gunner in Gold Leaf and Toy Time, and so on; the list is under "Known limitations".
+  ~~These three~~, done on 2027-01-01 in melonDS, by the owner's wish: missions that work come first, the whole game is the goal
+- ~~faults the owner found in the Star Reactor: the Thwomps, and the moving platform beside one that did not turn as it
+  should~~, done on 2027-01-01 in melonDS (step 7, "Platforms that turn on their way")
 
 **Rules for what is drawn**, set by the owner on 2026-12-29:
 
@@ -58,7 +62,8 @@ Proposed within point 7, most urgent first (2026-12-30):
 - **A Bowser fight shows only its own planet**, the sky and who fights; the triangles this frees go to Bowser
 - **30 pictures a second are acceptable**, 60 are the ideal. Details are not given up only to stay at 60
 - **Flat things always face the camera**: black holes, glows, flames, smoke
-- The star ball is a see-through ball with the star inside
+- The star ball is a see-through ball with the star inside. Up close it was solid until 2026-12-31: `objects.py` counted the parts to leave out differently from `galaxy.py`,
+  kept the original's outer shell and lost the golden ring. The launch pads had the same fault
 
 **The full game is the goal.** It is complete when all of this is ticked:
 
@@ -113,9 +118,13 @@ is converted from the user's own disc at build time. Step 16 lists what has to g
 - [x] Level changes during play: 9 levels x 6 mission slots loaded in turn (54 loads), at most 1986 of 2671 KB of
       memory in use
 - [x] Scenery that belongs to certain missions only
+- [x] The sea has a surface (2026-12-31): Beach Bowl's was never drawn, and Sea Slide's ring of water was missing altogether, to swim in as well. Both have the original's picture,
+      waves and path. The original also bends what lies below the surface, which the DS cannot
+- [ ] Still without any water: Drip Drop, Bigmouth, Dreadnought's water planet and one in the Galaxy Reactor (`OceanSphere`), Sea Slide's current (`WaterRoad`), Bigmouth's basins (`WaterCube`)
 - [x] See-through water, scrolling surfaces, blue view under water
 - [x] Buoy Base ocean, candle flames, marble planet glass (compared with the GBA version from the same camera)
 - [x] Ground between the flowers in Gusty Garden (the GBA version has these holes too) and black speckles on bushes
+- [x] Kamella's barrier flares up and fades as in the original (until 2026-12-31 it coloured the whole picture purple)
 - [x] Kamella's barrier and the trapeze ropes, compared with the GBA version (Beach Bowl's trapeze was not in view)
 - [x] Buoy Base gets darker with depth
 - [x] Objects coming into view are read from the cartridge over several frames, and memory a level leaves over holds
@@ -142,6 +151,10 @@ is converted from the user's own disc at build time. Step 16 lists what has to g
       Recorded in the emulator: all four heard together with the music, nothing clipped
 - [x] Saving to `smg-ds.sav` on the SD card: stars, lives, star bits, coins. Needs a flashcart or emulator with DLDI
 - [x] Someone listened: "sounds seem to work"
+- [x] The music no longer repeats its last moments when a level loads or the game is slow (2026-12-31). The hardware plays a ring of 0.37 s, which was only refilled once a
+      picture; when that came too late, it went round again. Now a thread of its own refills it, also in the middle of a slow picture. If the SD card is too slow even
+      for that, a second one makes the ring silent, and the music goes on where it stopped. Measured in melonDS, not on a DS: with 60 ms more a picture
+      770 ms repeated in 40 s before, none now; with pauses of 0.9 s 6.3 s in 37 s before, none now
 - [x] The title camera circles Mario
 - [x] Stylus as star pointer: collects star bits, holds on to Pull Stars, shoots star bits with L, picks in the galaxy
       map and mission select (first tap points, second chooses). Cannons: the stylus aims, A shoots. Not tried yet: cannons
@@ -266,7 +279,7 @@ What is already general: placement, gravity, cameras, rails and areas are read f
 - [ ] Camera types that the converter still replaces by a camera with a fixed direction. In galaxies of the port:
       INWARD_TOWER (Observatory, Beach Bowl, Honeyhive, Freezeflame), WATER_PLANET and WATER_PLANET_BOSS (Beach Bowl),
       MTXREG_PARALLEL (Bugaboom), GROUND, INNER_CYLINDER and TWISTED_PASSAGE (Deep Dark), RAIL_FOLLOW, RAIL_WATCH, TRIPOD_PLANET,
-      FOO_FIGHTER, and CHARMED_VECREG outside boss fights. Elsewhere also TRIPOD_BOSS_JOINT, 2D_SLIDE, CHARMED_TRIPOD_BOSS,
+      FOO_FIGHTER, and CHARMED_VECREG outside boss fights. Elsewhere also TRIPOD_BOSS_JOINT, CHARMED_TRIPOD_BOSS,
       RACE_FOLLOW, INWARD_SPHERE, FOO_FIGHTER_PLANET
 
 ## 7. The way to the ending
@@ -300,15 +313,15 @@ small galaxies whose objects are nearly all there come in along the way.
   - [x] Dome 3, Airship Armada: **Bowser Jr.** and his ship (`bowserjr.c`). Cannonballs and Bullet Bills; spin a Koopa on the deck, take its shell
         and throw it. Koopas (`koopa.c`) now also walk in the other galaxies that have them. The ships are linked by sling stars instead of cannons
   - [x] Dome 4, Dark Matter Plant: **Bowser** again, with his later attacks
-- [ ] The rest of those four levels: what is left in the table at the end, among it Bowser's falling stairs
+- [ ] The rest of those four levels: what is left in the table at the end
 - [x] Dome 5, Lava Reactor: **King Kaliente** again, in his second look from the disc (`lava_reactor.c`). He throws the first coconut back too, so it
       takes two, two and three returns. After the first hit small flames bounce after Mario, which only star bits put out; at the second his crown
       flies off (in Good Egg too) and meteors fall until he is beaten. On the way: mesh plates that sink under Mario, arches of lava that
       leap over them, the launch star that comes once both Octoombas are gone. Flames and arches are now in Melty Molten and Galaxy Reactor as well
 - [x] Platforms, machines and objects converted from the disc were drawn inside out (their far inner walls showed instead of the near outer ones), in every
       converted galaxy; they are the right way round now
-- [x] Bowser's Galaxy Reactor: the **last Bowser** on his three planets (`bowser.c`). Meteors knock the stairs away behind Mario on the way up; he roars
-      and throws Mario to the first planet. There he rolls as a boulder and is stopped by a spin at his head; on the second Mario punches the
+- [x] Bowser's Galaxy Reactor: the **last Bowser** on his three planets (`bowser.c`). Peach and Bowser Jr. on the airship, meteors that knock the stairs away
+      on the way up, his arrival and roar, then both drop to the first planet, all as the original's scenes (step 17). There he rolls as a boulder and is stopped by a spin at his head; on the second Mario punches the
       springy bulbs at him; the third has the lenses over the lava again. Two hits on each, then the Grand Star. Who loses all health
       starts at the foot of the stairs and gets back to the planet that was reached
 - [x] The planets of all three Bowser fights are round (1,500 to 1,800 triangles each, `"fine"` in `galaxies.json`), his flames are his own from the disc
@@ -335,17 +348,29 @@ small galaxies whose objects are nearly all there come in along the way.
       those two were not played to the star
 - [x] Shared objects: platforms that move on rails, turn or wait for Mario, conveyor plates, space mines, fire bars, meteors, lava geysers,
       fire nozzles, sticky walls, sling pods (hang on, pull with the stylus, let go)
+- [x] **Platforms that turn on their way** (2027-01-01, melonDS), after `RailRotateMoveObj` in Petari: a platform turns while it travels to the next point of its path and is
+      done exactly when it arrives. The green one in the Star Reactor turns Mario upside down and sets him off at the walkway above it, the yellow one turns a quarter.
+      The screw of Toy Time's ray gun uses the same code
+- [x] **Gravity that moves with a platform**: the disc ties areas of gravity to platforms; they used to stay where the level begins. Now they travel and turn along (Star Reactor,
+      Dusty Dune's sinking sand, the beams of light in the Galaxy Reactor, Toy Time, Space Junk)
+- [x] **Thwomps** in every galaxy that has them: 17 in Beach Bowl, Star Reactor, Dusty Dune, Dreadnought, Melty Molten and Galaxy Reactor. Only Beach Bowl had any before.
+      Size, height, pause and switch come from the disc, and so do their sounds
+- [x] The camera that looks across a way and slides along it (`2D_SLIDE`): Star Reactor, Battlerock, Dark Matter Plant, Dusty Dune, Galaxy Reactor
+- [ ] Of these still open: areas for cameras that are tied to a platform stay where the level begins; no shadow under a Thwomp that falls; `SW_SLEEP` of platforms and Thwomps is ignored;
+      the screw of Toy Time's ray gun sets off when the level begins (in the original it seems to wait for a small scene). Nobody has played this way by hand yet: a program put Mario
+      on the platforms and beside the Thwomps
 - [x] Poles can be climbed in the converted levels too, and are no longer as thick as they are tall
 - [x] Launchers and stars that wait for something the engine lacks are there from the start (`open_ways`, `early_stars` in `galaxy.py`)
 
 Ticked below when a galaxy has its own objects, not only its level:
 
 - [ ] Large galaxies: Ghostly, Gold Leaf, Sea Slide, Toy Time, Dreadnought, Melty Molten
-- [ ] Small galaxies: ~~Loopdeeloop~~, ~~Flipswitch~~, Rolling Green, ~~Hurry-Scurry~~, Bubble Breeze, Honeyclimb, Bonefin, Matter Splatter
+- [ ] Small galaxies: ~~Loopdeeloop~~, ~~Flipswitch~~, Rolling Green, ~~Hurry-Scurry~~, Bubble Breeze, Honeyclimb, ~~Bonefin~~, Matter Splatter
 - [ ] Hungry Luma galaxies: Sweet Sweet, Sling Pod, Drip Drop, Bigmouth, Sand Spiral, Boo's Boneyard, Snow Cap
 - [ ] Trial galaxies: Rolling Gizmo, ~~Loopdeeswoop~~, Bubble Blast
 - [ ] Grand Finale (`PeachCastleFinal`): the only galaxy of the 42 that is not converted yet
-- [ ] Missions 2 to 6 of every converted galaxy, with their comets and hidden stars
+- [ ] Missions 2 to 6 of every converted galaxy, with their comets and hidden stars. A hidden star that has no start of its own on the disc now loads the mission it lies in
+      (Space Junk, Battlerock, Ghostly, Dusty Dune, Gold Leaf, Sea Slide, Dreadnought); so far only Dreadnought's has been tried
 - [x] Riding the manta ray (Loopdeeloop, Loopdeeswoop) on the original's courses: practice stretch, race and star. A swims faster, left and right lean
       over, up as well makes the bend sharper, B jumps
 - [x] The star ball (Rolling Green, Rolling Gizmo, Melty Molten) and the bubble (Bubble Breeze, Bubble Blast, Gold Leaf) are the original's now, see step 16
@@ -401,6 +426,8 @@ with a second version for Luigi. The two of the prologue wait for the beginning 
 - [x] Player (`source/ds/film.c`): the sound sets the time, pictures that come too late are left out. On average it needs 40 of the 67 ms that a picture has
       (melonDS, film before the last galaxy). Subtitles below the picture. `FILMS=none bash build.sh` leaves the films out
 - [x] Credits: names roll over the lower screen, the photos are on the upper one. The original shows some photos two at a time; here they take turns
+- [ ] Films that fill the top screen, without the black bars: an idea of the owner, for later. An eighth of the picture would go on the left and on the right, so words at the
+      edges (credits) could be cut off; a third more picture to store and to draw in time, and the subtitles need another place
 - [ ] The two films of the prologue (`FILMS` in `tools/films.py` takes them as they are), once the game begins with it
 - [ ] On a real DS: whether the card and the processor are fast enough
 
@@ -473,13 +500,13 @@ the original plays them; what is still open stands below it.
 | ev_kuppabt01 | meeting Bowser |
 | ev_starchance, ev_starchance02 | a Power Star or Grand Star has appeared |
 
-- [x] Every track of the disc, whole and with its loop, converted at build time: 22 kHz, one channel, ADPCM that the DS sound hardware plays by itself, 74 MB in all. Read
-      from the card while it plays
+- [x] Every track of the disc, whole and with its loop, converted at build time: 22 kHz, one channel, 74 MB in all. Read from the card
+      while it plays and unpacked by the processor (how sound is kept: step 15, "Room")
 - [x] Each level with its own by mission and by comet (`level_music.c`), and changes inside a level by area (`ChangeBgmCube`, `tools/music_areas.py`)
 - [x] The tracks with two pairs of channels play both in step, so that layers can come and go (Bowser's fights, the ball's speed)
 - [x] The bosses' own: Bowser `boss07` with its states and `boss10`, Megaleg, Bowser Jr., King Kaliente, Topmaniac
 - [x] The short pieces that the disc holds as notes: 41 of them, most still waiting for the scene they belong to
-- [ ] Not in their place yet: under water (the second layers of `galaxy03` and `galaxy04`), Rainbow Star and flying, the marble planet, the second race, Bouldergeist, Kingfin, the
+- [ ] Not in their place yet: under water (the second layers of `galaxy03` and `galaxy04`), Rainbow Star and flying, the marble planet, the second race, Bouldergeist, the
       mechanical Bowser, the Observatory as it lights up, prologue and picture book
 - [ ] Listened to in every galaxy: right track, clean loop, loudness against the sounds
 
@@ -572,15 +599,21 @@ A new galaxy, enemy or power-up brings its sounds along when it comes in; only t
 **What the port has to learn first**
 
 - [x] Sounds that last: they repeat, follow what makes them, get quieter with distance, change pitch with speed and stop with it (`sound_hold`)
-- [ ] More than four at once. The DS has 16 channels, music included. Which ones matter most, and at most how many of one kind, has to be decided for each group
+- [ ] More than six at once (`SND_EFFECTS`). The DS has 16 channels, music included. Which ones matter most, and at most how many of one kind, has to be decided for each group
 - [x] Left and right by where the sound comes from (`sound_play`, `sound_here`)
 - [x] Sounds tied to a step of an animation (footsteps, landing): read from the disc next to the animations (`cues` in `sounds.json`); used by Bowser so far
 - [ ] Sounds that depend on the ground: grass, wood, metal, ice, sand, water
 - [x] No recipes any more: the build finds the notes and samples for a name by itself, so a new sound only needs its name in the code
-- [ ] Room: the effects so far take 23 KB each on average, so 3,100 would be about 70 MB, or 35 MB as ADPCM (half the size, and the DS plays it by itself). The
-      window they are in has 13 MB left, and about 19 MB more once the music has moved out (step 13). So ADPCM, lower rates where nobody hears it, and a file of
-      their own read from the card when a level starts
-- [ ] Memory while playing: a level loads only the sounds it can need
+- [ ] Room on the card: the 220 effects made from the disc so far take 4.9 MB, 22 KB each on average, so 3,100 would be about 70 MB. They are compressed already: music and
+      effects are kept in the GBA version's 4-bit format, 17 bytes for 32 samples. The DS's own (IMA ADPCM) needs 16, so changing over would save only 6 percent. What
+      saves more: a lower rate where nobody hears it (16 kHz: 27 percent, 11 kHz: half), and a sample kept once where several effects only play it at another pitch
+      or loudness. The effects need a file of their own on the card, as the music has: the window they are in may be 72 MB and has about 61 (test ROM 68)
+- [x] Memory while playing: nothing is loaded whole. Each voice has a short buffer that is filled from the card (16 KB for each of 3 for music, 8 KB for each of 6 for
+      effects, 96 KB in all), however long the sound is. The original plays most effects, and 41 short pieces of music, from notes and samples; here they are played once at
+      build time and kept as a recording, since the samples would have to lie in the DS's 4 MB, and one effect can need several of its 16 channels
+- [ ] Worth trying: the effects heard all the time (coins, jump, steps) in the DS's own format and always in memory. They would start without reading the card and cost
+      the processor nothing. Not for music and long effects: the hardware cannot easily play that format from a buffer that is refilled
+- [ ] A few versions of effects heard all the time, so that they do not sound the same every time, as in the original
 - [ ] A list of all names with "in", "missing" or "never played", made by a tool, so that progress can be counted. The leftovers of the port's 259 go
 
 **New enemies and objects bring their own sounds.** Everything of step 8 that came in on 2026-12-29 (`critters.c`, `finds.c`, `topmaniac.c`, rides, clouds, sand land) uses the original's
@@ -606,15 +639,15 @@ the same two (`SFX_ENEMY_HIT`, `SFX_ENEMY_DEFEAT`). When one gets Mario, only Ma
 | The small ones that cling to Mario (`Karikari`) | hit | notice, jump, cling (`LV_KARIKARI_CLING`), scratch, let go |
 | Bullet Bill | beaten | being fired, flying (`LV_KILLER_FLY`), exploding; Buoy Base's homing ones have theirs |
 | Flying bugs (`KoteBug`), `Petari`, `Takohei`, `Karipon`, needle plants, Baron Brrr's small helpers | beaten, or nothing | all of their own |
-| Thwomps and electric rolling balls (`Dossun`, `Birikyu`) | nothing | falling, landing, rising; crackling and rolling |
+| Electric rolling balls (`Birikyu`) | nothing | crackling and rolling. Thwomps (`Dossun`) have all of theirs |
 | Boo | laugh, stop, beaten | moving, has caught Mario (`TERESA_ATTACK_SUCCESS`) |
 | Koopa | borrowed from Kamella's shells | appears, has hit Mario, stomped, gets up (`NOKONOKO_...`, `NOKOLAND_...`) |
 | Topman kinds, moles, jellyfish, Bob-ombs, Bloopers, Cataquacks, bats, eels and other enemies not in the engine yet | - | come with the enemy |
 
 - [ ] The missing ones of the table, warning sounds first: what is heard *before* an attack matters most for playing
 - [ ] A sound when an attack has hit Mario, for every enemy where the original has one
-- [ ] Sounds that last as long as something does (names with `LV_`): dashes, crackling, rolling. The port's four channels only play a sound once, so this needs a
-      sound that repeats, follows its enemy and stops with it, and a limit for groups of enemies
+- [ ] Sounds that last as long as something does (names with `LV_`): dashes, crackling, rolling. The means for it is in
+      (`sound_hold`) and Bowser, Megaleg and others use it; still to do for most enemies, and a limit for groups of them
 - [ ] Sounds tied to steps of an animation (footsteps, landing): the disc keeps those next to the animations
 - [ ] Enemies of the converted galaxies are held against this list when they come in (step 8)
 
@@ -623,7 +656,8 @@ the same two (`SFX_ENEMY_HIT`, `SFX_ENEMY_DEFEAT`). When one gets Mario, only Ma
 - [x] His voice, steps, waves, fire, shell, boulder and tail, the lenses and the lava, all from the original by name, those of his animations at the picture where the disc has them
 - [x] His music: the level, the stairs, `boss07` with its states (normal, he flees, his tail burns, he is thrown away), `boss10` on the last planet, silence when he is beaten, then the
       Grand Star's. Megaleg, Bowser Jr. and King Kaliente have their own tracks too
-- [ ] The scenes before and after his fights (step 17), with their sounds; his laugh when Mario loses
+- [x] The scenes before and after his fights (step 17), with their sounds
+- [ ] His laugh when Mario loses
 - [ ] Listened to by a person
 - [ ] The other bosses: Megaleg and Bowser Jr. borrow all their sounds too (Baron Brrr, Bugaboom, other enemies). Dino Piranha and King Kaliente have only the two shared ones.
       Kamella, Baron Brrr, Major Burrows and Bugaboom have at least part of their own
@@ -653,7 +687,7 @@ Triangles are the original's, before reduction. Rides come first, and before any
 | The enemy chief in Gateway | an ordinary Goomba, enlarged | `KuriboChief` (2,762) | yes, reduced |
 | Meeting places in Gateway | invisible | Lumas and Rosalina, talking | yes, with the story (step 7) |
 | Rabbits in Gateway | the original's model, moving stiffly without its animations; running away made up | `TrickRabbit` with its animations, `RunawayRabbit` in Petari | yes |
-| Ways up to the fights in the Star Reactor and the Dark Matter Plant, and between the ships of the Airship Armada | sling stars and flights added here (`ways` in `galaxies.json`) | Bowser's stairs (`KoopaBattleMapStair...`); the cannons on the ships | yes |
+| Ways between the ships of the Airship Armada | sling stars and flights added here (`ways` in `galaxies.json`); those in Bowser's levels are gone | the cannons on the ships | yes |
 
 - [x] Loopdeeloop, then Loopdeeswoop: course, water, ray, race and surroundings. Tested by a bot in melonDS from boarding to the star, with a fall, with the time
       running out and with the coach. A few numbers are our own: how fast the pad leans over, and that the camera stays out of the water
@@ -664,7 +698,13 @@ Triangles are the original's, before reduction. Rides come first, and before any
 - [x] Bubble Breeze and Bubble Blast: bubble, and the fans that blow it away. In Boo's Boneyard they carry Boo Mario
 - [x] More poses for bosses, and blending from one to the next, so that they no longer move in steps
 - [ ] Gateway: cages, chief, rabbits, meeting places
-- [ ] Bowser's stairs and the cannons of the Airship Armada, instead of the added sling stars
+- [ ] The cannons of the Airship Armada, instead of the added sling stars
+- [x] The falling stairs (`KoopaBattleMapStair`) in the Star Reactor and the Galaxy Reactor: a step that is hit shakes, sinks slowly with Mario on it and fades, all with
+      the disc's own times for each step. Before, it dropped almost at once and was gone after 1.7 seconds instead of 7. The curved steps of the Star Reactor fall as well now
+- [x] Bowser himself above the stairs of the Star Reactor (2026-12-31, melonDS): his scene (`DemoBattleStairsStart`) when Mario comes on to the stairs, the faster music after it,
+      a meteor out of his mouth at each step in its time, and his leaps to the next two places and to the platform. If Mario is on the platform before him, the meeting begins at once.
+      After a life lost on the stairs he shoots without the scene. START skips it
+- [ ] There: the fire bars and the Thwomp behind Mario stay after the scene; in the original its switch (1010) sends them to sleep. With several meteors in the air about 30 pictures a second
 - [ ] `shapes.py` and `own`, `ways` in `galaxies.json` are gone, or what is left has its reason noted here
 
 **Rules of play made up for the bosses.** Their models are the original's, their fights were written by eye. Petari has the code of all of them: `TripodBoss...`, `Koopa...`,
@@ -697,19 +737,53 @@ described in tables (`DemoSheet`: who acts, camera, player, sounds, wipes, times
 itself: the disc's camera, both figures' animations, music, sounds and Bowser's lines. Then both drop to the planet and the fight begins; the launch star that this port had
 added there is gone. After losing a life it goes straight to the planet. START skips it.
 
+**The end of that fight is in too** (2026-12-30, melonDS), `DemoKoopaVs1Down`: after the last hit both fall from the planet to the platform, land in smoke, Bowser says his
+last words, leaps up and vanishes in a flash. Then the Grand Star rises from the middle of the platform to its original place, where it had been moved to the planet before.
+
+**The second fight has both as well** (2026-12-31, melonDS): `DemoKoopaVs2Start`, in which he comes down from the sky, talks and leaps up with Mario, and the same defeat as
+in the first with its own words. After a lost life the fight starts again on the planet at once. Lines of text that were wider than the speech bubble are broken anew
+(also one of a Toad in the Gusty Garden). The sling star that this port had added there is gone, and its Grand Star is back at its original place.
+The eight steps up to his platform (`KoopaBattleMapStairTurnAppear`) were missing, so that nobody could walk to this fight; they now appear, four at a time, when the two Lumas are
+freed from their crystals. A test build climbed them with the pad alone, from the last restart place up to the scene.
+
+**The last fight has all of its scenes** (2026-12-31, melonDS): Peach and Bowser Jr. on the airship at the foot of the stairs (`DemoKoopaMeetPeach`), the start of the attacks
+on the stairs (`DemoKoopaBattleStairsVs3Start`), his arrival and roar (`DemoKoopaVs3Start`), the falls to the second planet and into the sun (`DemoKoopaFall`, `DemoKoopaFallSun`)
+and his defeat (`DemoKoopaVs3Down`), after which the Grand Star rises. Peach is converted from the disc in two versions: 1,000 triangles where Bowser is not in the picture,
+400 where he is, because those shots reach the 2,048 polygons that the DS can show.
+
 - [x] Converter: camera moves, scene tables, animations and texts from the disc at build time (`scenes.json`, `tools/scenes.py`). A new scene is a line in `scenes.json` plus
       the place in the game that starts it
 - [x] Player (`scenes.c`): runs a scene by its table, holds Mario's controls, black bars, dialogue, sounds and music, START skips
-- [ ] Player: wipes, effects, and skipping only once a scene has been seen (now it can always be skipped)
+- [x] Smoke and flashes that come once, from the original's particles (`tools/fires.py`, `puff_at()`)
+- [ ] Player: wipes, effects by the disc's own list (now each scene's are named in the code), and skipping only once a scene has been seen (now it can always be skipped)
 - [x] Bowser's first fight: the opening
 - [x] All three fights: the Grand Star rises on its own side of the planet; before, star and camera could go through the ground
-- [ ] Bowser's first fight: his defeat (`DemoKoopaVs1Down`, three parts). A one-pixel black line flickers on his lower lip in the second close look
-- [ ] **Bowser**, the rest of the nine camera moves (`Koopa`): his arrival and roar in the second and third fight, the leap to the planet, his fall into the sun, his defeats,
-      the start of the stairs (with the attacks on the stairs, which are missing too), and the Grand Star's (`GrandStar`)
-- [ ] The short pauses and close looks in his fights: hitting the lava, growing angrier (`KoopaDemoPowerUp`), from planet to planet in the last fight
+- [x] Bowser's first fight: his defeat
+- [ ] Small flaws of these two: a one-pixel black line flickers on his lower lip in the opening's second close look; in the defeat the planet's glow does not die down (`Death`),
+      the dark beams of the flash and the whirl of his last turn (`KoopaVanish` 00 01, `KoopaSpin`) are missing, and the flash is coarse
+- [x] Bowser's second fight: the opening and his defeat; scenes can be turned to any side
+- [x] Bowser's last fight: Peach on the airship, the start of the stairs with the attacks on them, his arrival and roar, the falls from planet to planet and into the sun, his defeat
+- [ ] The Grand Star's own camera move (`GrandStar`)
+- [ ] Open in the last fight: in the shots with Bowser and the airship the polygon limit is reached, so far scenery is left out and frames take up to 1/30 s; his angrier pose
+      on the last planet (`PowerFinal`) is in but was never seen in a test. The climb: a test build got from the foot
+      to Bowser with the pad alone, once the steps fell as slowly as in the original; how hard it is somebody has to judge by hand
+- [ ] The short pauses and close looks in his fights: hitting the lava, growing angrier (`KoopaDemoPowerUp`)
 - [ ] Bowser Jr.: his ship calling Megaleg and King Kaliente and leaving again (`KoopaJrShip`), and with Peach (`KoopaJr`)
-- [ ] The bosses that are in: Dino Piranha, King Kaliente (both fights), Kamella, Bugaboom, Major Burrows, Megaleg: start, growing angrier, defeat
-- [ ] The bosses that are missing, together with them: Topmaniac (his start), Undergrunt Gunner, Tarantox, Bouldergeist, Kingfin
+- [x] Kamella: both fights (Space Junk 2, Deep Dark 1) with opening, growing angrier and defeat; her staff turns into the star
+- [x] Tarantox (Space Junk 3) after the original's states: the cocoon, his arrival, both rounds with acid, glands, eye and back, the three weak spots, the scene between the rounds, his end; the web
+      swings and tears, the sticky balls are pulled with the stylus, coins in balls and in the rock lumps
+- [ ] Open with Tarantox: frames take 1/30 s during the fight; the camera comes very close for a moment when he turns over. Tested with shots a program aimed, nobody has played it by hand yet
+- [ ] The bosses that are in: Dino Piranha, King Kaliente (both fights), Bugaboom, Major Burrows, Megaleg: start, growing angrier, defeat
+- [x] Kingfin (Bonefin) after the original's states: his opening, three rounds with zero, two and four helpers, his two returns, cracked bones in the last round, his end.
+      He follows his original paths and bends along them. Only shells hurt him; they turn towards his head. His planet has its round sea
+- [x] The Undergrunt Gunner in Gold Leaf 3 (water) and Toy Time 3 (electric balls that follow Mario), three pounds on the glass, then the star
+- [x] The robot with the rubbish in Battlerock 6 and Dreadnought 6: question with yes and no, half a minute, fifteen heaps, and another try after a lost one
+- [ ] Open with these three: nobody has played them by hand yet. Kingfin's stone columns do not break and his small fish (`ChildSkeletalFishBaby`) are missing; the robot has no broom, and the
+      other robots of its kind in both galaxies say nothing yet; Deep Dark's gunner still has the simpler figure
+- [x] While the robot's clock runs only its planet is drawn: about 250 polygons and 2 ms less a picture in Dreadnought, so the heaps and Bob-ombs keep their detail
+- [ ] Speed with these three: about 30 frames a second in Kingfin's later rounds, on the gunner's cake in Toy Time and where the robot is; in Battlerock the picture still touches the 2048 polygons for moments
+- [ ] **Bouldergeist** (`Polta`), Ghostly 3 and 4: both fights, his rock hands, his scenes and his music. Not begun
+- [ ] Topmaniac: his start
 - [ ] Stars: a Power Star appearing and being taken, the Grand Star, the return to the Observatory (`DemoAstroReturn`, six ways)
 - [ ] The Observatory: domes and beacon lighting up, Rosalina, Polari, the library, letters (with "Events")
 - [ ] Small scenes in the levels: something opens, appears or breaks and the camera shows it. Which level has which is in `DemoSheet`
@@ -858,7 +932,7 @@ What this port made up in place of an original is listed in step 16.
       zigzag and the two blocks that move across the last road (they push the bot off). In both bubble levels the bubble was set down near
       the star; the way between, the mines and the stylus wind were not played
 - [ ] Megaleg and Bowser Jr. were written from how the original plays, not measured against it: timing, speed and distances differ. They
-      borrow sounds of other bosses (step 15); there are no scenes before and after a fight, also not for Bowser (step 17)
+      borrow sounds of other bosses (step 15); there are no scenes before and after their fights (step 17)
 - [ ] Megaleg: his way of walking is computed, the original's animations for it are not used; the searchlight, the guard wall and the lower
       cannons are missing. Drawing him whole takes most of what the DS can show, so frames below 60 fps happen while he fills the picture
 - [ ] Bowser Jr.: in the back corner of the deck, by the cabin, the camera looks down steeply
@@ -866,7 +940,7 @@ What this port made up in place of an original is listed in step 16.
       tried it: how fast the plates sink, the flames and the arches move and how often he throws are estimates. Bowser Jr.'s ship that calls him,
       the sparks over the lava and the heat haze are missing. While he, five flames and the meteors are in view, single frames take longer than 1/60 s
 - [ ] The last Bowser was played by a test build that puts Mario where each hit is possible, planet by planet, not in one go and not by hand. Two hits on
-      each planet are this port's choice (`BOWSER_ROUND`), and so is the flight from planet to planet. There are no scenes (step 17). The way to the stairs was not played. During the flights and in single other frames it drops below 60 fps
+      each planet are this port's choice (`BOWSER_ROUND`). The way to the stairs was not played. During the flights and in single other frames it drops below 60 fps
 - [ ] Particles are in for projectiles and flames only; dust, sparks, splashes and the many others of the original are missing or the GBA version's
 - [ ] Films: fast scenes show blocks, as they are kept small. Nobody has listened to their sound on the DS yet
 - [ ] Good Egg's King Kaliente stands in an empty basin: his pool of lava (`OtaKingMagma`) is not in
@@ -879,7 +953,7 @@ What this port made up in place of an original is listed in step 16.
       by launch and pull stars, losing a life. The mission, and any text on the lower screen, would help
 - [ ] Ghostly 2: Mario falls near the start and was never seen to land in a test (2026-12-30); perhaps missing ground, as in Dreadnought
 - [ ] 16 star bits at once, just thrown, take about 4 ms of a picture's time, 47 about 7 ms; the picture rate can drop to 30 for a moment
-- [ ] Room: the data read from the card (`.window`) may be 72 MB (can grow to 96). The game has about 60 MB, the test ROM with all versions of the models about 68. What stays in
+- [ ] Room: the data read from the card (`.window`) may be 76 MB (can grow to 96, each 4 MB cost 1 KB of RAM). The game has about 63 MB, the test ROM with all versions of the models about 73. What stays in
       RAM (`.main`) went down on 2026-12-30 from 1.33 to about 1.2 MB, the build stops at 1,250,000 bytes: small tables are read from the card too, models no longer need their
       whole pictures in RAM while loading, and unused parts of the C library are out. Tables of shapes to touch must stay in RAM, or fights get slow.
       Before this, Good Egg 1 stopped in the test ROM with "short read" for want of memory
@@ -887,9 +961,8 @@ What this port made up in place of an original is listed in step 16.
 - [ ] Koopas outside the airship (Bigmouth, Dreadnought, Dusty Dune, Sea Slide, Space Junk) have not been looked at
 - [ ] The new enemies walk straight towards Mario and back home; the original's way around obstacles is not in. They do not fall off edges, they stop there
 - [ ] Clouds carry their full rain to the end of its length, also through ground
-- [ ] Missions whose star still lies there from the start, by what is missing: Space Junk 2 (Kamella) and 3 (Tarantox), Battlerock 6 (garbage robot) and 7 (Luigi), Ghostly 1 (Luigi), 2 (Boo race), 3 and
-      4 (Bouldergeist), Drip Drop (eel's children), Dusty Dune 6 (cage), Gold Leaf 1 (rabbit) and 3 (Undergrunt Gunner), Sea Slide 1 (Guppy) and 2 (penguin race), Toy Time 1 (mechanical Bowser) and 3
-      (Undergrunt Gunner), Bonefin (Kingfin), Dreadnought 6 (garbage robot), Boo's Boneyard (Boo race), Snow Cap (rabbits)
+- [ ] Missions whose star still lies there from the start, by what is missing: Battlerock 7 (Luigi), Ghostly 1 (Luigi), 2 (Boo race), 3 and
+      4 (Bouldergeist), Drip Drop (eel's children), Dusty Dune 6 (cage), Gold Leaf 1 (rabbit), Sea Slide 1 (Guppy) and 2 (penguin race), Toy Time 1 (mechanical Bowser), Boo's Boneyard (Boo race), Snow Cap (rabbits)
 
 **Objects that are not in the engine, galaxies that are in**
 
@@ -916,7 +989,7 @@ What this port made up in place of an original is listed in step 16.
 - [ ] Other figures of the GBA version with mirror-like materials may have their pictures mixed up like the launch pad had: not checked
 - [ ] Only Mario stands on moving platforms; enemies and the camera pass through them. At most 24 different platform shapes in a level
 - [ ] Galaxies that reach the limit of 2048 polygons in places, so that far scenery drops out: Bubble Breeze, Robot Reactor, Galaxy Reactor
-      (frames up to 26 ms), Ghostly, Toy Time. Not looked into: Bonefin partly black
+      (frames up to 26 ms), Ghostly, Toy Time. The robot's place in Battlerock reaches it too
 - [x] Large pale surfaces near stars were the glow around a Power Star (`PowerStarHalo`), taken for a solid object; Melty Molten's flat sky was its sun, taken for ground.
       Both are out of the levels now
 - [ ] So the glow that shows a Power Star from far away is missing everywhere (`PowerStarHalo`)
@@ -928,8 +1001,13 @@ What this port made up in place of an original is listed in step 16.
 - [x] Changing directly from one large level to another could stop with "no memory for level data", for example from Honeyhive to Good Egg through the test menu.
       Pieces of the old level's figures stayed in memory. They are now cleared first; all levels were loaded in turn
 - [ ] Honeyhive 2: a small triangular gap in the ground by the wooden barrier, seen from close by. Not looked into
-- [ ] Poles are stretched as a whole, so the brown foot of a tall one is too long
-- [ ] The stalks of the sling pods are not drawn. Pull and shot of a pod were tested by setting its position, not with a stylus
+- [x] Poles are built like the original's (2026-12-31): foot and knob keep their size and only the shaft between them is stretched. Before, all of it was, and the brown
+      foot became a beam. The flags that hang on poles are there too: Rolling Green, Rolling Gizmo, Melty Molten, Sea Slide
+- [ ] The other flags are still missing: airships, castles, Bowser's levels, the race courses, and Loopdeeloop's, which has a stick of its own. The flags' waves are simple ones;
+      the original moves every point of the cloth by wind and gravity. No sound of the cloth, no handstand on top of a pole yet
+- [ ] The stalks of the sling pods are not drawn. Until 2026-12-31 the stylus did not take hold of a pod at all, in no galaxy; that is mended, and
+      pull and shot were tested with a simulated stylus
+- [x] Things the disc places in two layers at once stood there twice (the saucers of Battlerock and others); mended in the converter. **Ghostly still has the old state** and gets it with its next conversion
 
 - [ ] Areas for light, bloom, depth of field, blur, lens flares, mirrors, heat haze and echo are ignored in every galaxy
 - [ ] Converted galaxies: small round planets are angular; animated scenery needs code or is left out; small separate
@@ -968,9 +1046,9 @@ Areas for light and cameras, flags and other things without a part in the game a
 | Loopdeeloop | 4 | FishGroupA, FishGroupB, FishGroupC, SeaGullGroup |
 | Bowser Jr.'s Robot Reactor | 8 | DemoKoopaJrShip, TripodBossBottomKillerCannon, TripodBossCore, TripodBossGuardWall, TripodBossKillerGenerater, TripodBossKinokoOneUp, TripodBossUnderKillerCannon, TripodBossUpperKillerCannon |
 | Sweet Sweet | 1 | CircleStrawberry |
-| Space Junk (star there early: 2 3) | 13 | BossKameck, ChildKameck, CoinBox, FireBallBeamKameck, IceLayerBreak, IcePlanetLight, SpaceDustL, SpaceStickA, SpaceStickB, SplashPieceBlock, StarPieceCluster, StarPieceClusterBreak, TombSpider |
+| Space Junk | 9 | CoinBox, IceLayerBreak, IcePlanetLight, SpaceDustL, SpaceStickA, SpaceStickB, SplashPieceBlock, StarPieceCluster, StarPieceClusterBreak |
 | Rolling Green | 0 | nothing known |
-| Battlerock (star there early: 6 7) | 7 | BattleShipExplosionMetal, BattleShipExplosionRock, BegomanBaby, CrystalCageMoving, SearchBeamer, SplashPieceBlock, TicoShop |
+| Battlerock (star there early: 7) | 7 | BattleShipExplosionMetal, BattleShipExplosionRock, BegomanBaby, CrystalCageMoving, SearchBeamer, SplashPieceBlock, TicoShop |
 | Bowser's Star Reactor | 2 | KoopaPowerUpSwitch, LavaSparksS |
 | Sling Pod | 0 | nothing known |
 | Bubble Breeze | 2 | BigBubbleCameraBox, UFOKinokoLandingBlackSmoke |
@@ -978,16 +1056,16 @@ Areas for light and cameras, flags and other things without a part in the game a
 | Bowser Jr.'s Airship Armada | 7 | ChildKameck, FireBallBeamKameck, KoopaJrSmallShipA, SearchBeamer, SplashPieceBlock, StringSpider, TicoShop |
 | Drip Drop (star there early: 1) | 9 | ChildSkeletalFishBaby, ExterminationSkeletalFishBaby, FishGroupA, FishGroupB, FishGroupC, FishGroupD, OceanSphere, PenguinMaster, SubmarineVolcano |
 | Dusty Dune (star there early: 6) | 17 | BombBird, DharmaSambo, EyeBeamer, PhantomBonfire, SandBreezeL, SandBreezeS, SandCapsulePressGround, SandUpDownKGBaseEffect, SandUpDownTowerTopEffect, SandUpDownTriRock, SplashPieceBlock, SunakazeKun, TwisterSan, TwisterSanSlim, UFOSandObstacleAEffect, UFOSandObstacleBEffect, UFOSandObstacleCEffect |
-| Bowser's Dark Matter Plant | 5 | DarkMatterCube, DarkMatterCylinder, KoopaBattleMapStairTurnAppear, KoopaPowerUpSwitch, LavaSparksS |
+| Bowser's Dark Matter Plant | 4 | DarkMatterCube, DarkMatterCylinder, KoopaPowerUpSwitch, LavaSparksS |
 | Honeyclimb | 0 | nothing known |
 | Bigmouth | 13 | CircleShell, FishGroupA, FishGroupC, FishGroupD, FishGroupE, FishGroupF, OceanSphere, PenguinMaster, SkeletalFishBaby, WaterDropBottom, WaterDropTop, WaterPlant, WhirlPoolAccelerator |
-| Gold Leaf (star there early: 1 3) | 13 | BirdLouseS, CircleShell, DeadLeaves, FallRedLeaf, ForestWaterfallL, ForestWaterfallS, GhostPlayer, MagicBell, Pompon2Plant, Pompon4Plant, SplashPieceBlock, TrickRabbitFreeRun, WaterBazooka |
+| Gold Leaf (star there early: 1) | 12 | BirdLouseS, CircleShell, DeadLeaves, FallRedLeaf, ForestWaterfallL, ForestWaterfallS, GhostPlayer, MagicBell, Pompon2Plant, Pompon4Plant, SplashPieceBlock, TrickRabbitFreeRun |
 | Sea Slide (star there early: 1 2) | 21 | CircleShell, DashRing, FireworksA, FishGroupA, FishGroupB, FishGroupC, FishGroupD, GhostPlayer, PenguinMaster, PenguinRacer, PenguinRacerLeader, SeaGullGroup, Snakehead, SnakeheadSmall, StringSpider, SubmarineSteam, Syati, TalkSyati, WaterPlant, WaterRoad, WhirlPoolAccelerator |
-| Toy Time (star there early: 1 3) | 12 | BasaBasa, CircleStrawberry, ClockworkHandle, ElectricBazooka, FireBallBeamKameck, FirePressure, MiniMechaKoopaPartsFan, PhantomBonfire, RingBeamer, SearchBeamer, SnowS, SplashPieceBlock |
+| Toy Time (star there early: 1) | 11 | BasaBasa, CircleStrawberry, ClockworkHandle, FireBallBeamKameck, FirePressure, MiniMechaKoopaPartsFan, PhantomBonfire, RingBeamer, SearchBeamer, SnowS, SplashPieceBlock |
 | Bowser Jr.'s Lava Reactor | 2 | DemoKoopaJrShip, LavaSparksS |
-| Bonefin (star there early: 1) | 7 | BirdLouseL, BirdLouseS, ChildSkeletalFishBaby, OceanSphere, SkeletalFishBoss, SubmarineSteam, SubmarineVolcano |
+| Bonefin | 5 | BirdLouseL, BirdLouseS, ChildSkeletalFishBaby, SubmarineSteam, SubmarineVolcano |
 | Sand Spiral | 4 | BasaBasa, FireBallBeamKameck, SandBreezeS, SpaceDustL |
-| Dreadnought (star there early: 6) | 9 | BegomanLauncher, EyeBeamer, IronCannonLauncher, OceanSphere, QuarterRollGravityRoomArrow, RingBeamer, SplashPieceBlock, SpringJetWater, TicoShop |
+| Dreadnought | 9 | BegomanLauncher, EyeBeamer, IronCannonLauncher, OceanSphere, QuarterRollGravityRoomArrow, RingBeamer, SplashPieceBlock, SpringJetWater, TicoShop |
 | Matter Splatter | 1 | FireBallBeamKameck |
 | Melty Molten | 19 | FallingSmallRock, LavaBreakColumn, LavaBreakRockA, LavaBreakRockB, LavaBreakRockC, LavaBreakRockD, LavaFallDownColumnA, LavaFallDownColumnB, LavaHomeVolcanoFallingRock, LavaHomeVolcanoFlow, LavaObstacleRockHomeA, LavaObstacleRockHomeB, LavaObstacleRockShell, LavaProminenceWithoutShadow, LavaSpaceStickA, LavaSpaceStickB, LavaSparksS, MeteorStrikeEnvironment, TicoShop |
 | Boo's Boneyard (star there early: 1) | 2 | Banekiti, TeresaRacer |
@@ -1007,6 +1085,7 @@ Areas for light and cameras, flags and other things without a part in the game a
 `-DLOOK_MARIO=distance,height,sideways`, `-DAUTOTOUCH={frame,x,y},...` (x < 0: lifted), `-DTEST_TICK=statement` (no `{...}` at its very end: the command line drops such braces),
 `-DHOP=frames`, `-DSTATS -DSLOW` (the slowest frames), `-DOLD_MODELS`, `-DGALLERY=firstpage -DGALLERY_HOLD=ticks` (each object as in the GBA version, the new one, and its simpler version for further away), `-DSWEEP=first,count`, `-DLAP=first,count` (with `-DSTATS -DSTATS_EVERY=99999999`: ten places in each level, then a table of late pictures, average and longest time in 1/10 ms, polygons), `-DSTATS -DSOUND_TEST=1463` (1232 for effects).
 
+`-DSOUND_GAPS`: how long the music had nothing new to play (with `-DSTATS`, `-DMENU_STATS` or `-DFILM_STATS`).
 Title and file select: `-DMENU_KEYS={frame,keys},...`, `-DMENU_TOUCH={frame,x,y},...` (x < 0: lifted), `-DMENU_SKIP=n` (frames before the first picture),
 `-DMENU_FILES` (every file in use, each with its own head; overwrites the card's), `-DMENU_STATS=n` (stop there and report), `-DMENU_TIME=n`.
 

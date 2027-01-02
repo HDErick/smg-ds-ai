@@ -53,7 +53,10 @@ static void burst_from(v3 at, v3 velocity, v3 up, int scale, int ticks){
     g_bursts[k].at = at; g_bursts[k].velocity = velocity; g_bursts[k].up = up;
     g_bursts[k].scale = (int16_t)scale; g_bursts[k].left = g_bursts[k].life = (uint8_t)ticks;
 }
+static void puffs_tick(void);
+static void puffs_reset(void);
 static void bursts_tick(void){
+    puffs_tick();
     for(int i = 0; i < BURSTS; i++) if(g_bursts[i].left){
         g_bursts[i].left--;
         g_bursts[i].at = v3_add(g_bursts[i].at, V3(g_bursts[i].velocity.x >> 8, g_bursts[i].velocity.y >> 8, g_bursts[i].velocity.z >> 8));
@@ -488,6 +491,7 @@ static void bomb_think(Actor* a){
     }
 }
 static void bomb_launcher_think(Actor* a){
+    if(actor_has_switch(a, SWITCH_A) && !actor_switch_on(a, SWITCH_A)) return;
     if(a->timer < 60 || !actor_mario_within(a, FX(2500))) return;
     a->timer = 0;
     for(int i = 0; i < g_game.actor_count; i++) if(g_game.actors[i].active && g_game.actors[i].type == OBJ_BOMBHEI && g_game.actors[i].args[3] == 900 + actor_index(a)) return;
@@ -504,14 +508,19 @@ static void bomb_launcher_think(Actor* a){
 static void trash_blown(v3 at){
     for(int i = 0; i < g_game.actor_count; i++){
         Actor* a = &g_game.actors[i];
-        if(!a->active || (a->type != OBJ_TRASH && a->type != OBJ_BREAKCAGE && a->type != OBJ_TURNCAGE)) continue;
+        if(!a->active || (a->type != OBJ_TRASH && a->type != OBJ_BREAKCAGE && a->type != OBJ_TURNCAGE) || (a->type == OBJ_TRASH && a->state)) continue;
         if(v3_length_exact(v3_sub(a->position, at)) > a->radius + FX(a->type == OBJ_TRASH ? 260 : 380)) continue;
         if(a->type != OBJ_TRASH){ breakcage_burst(a); continue; }
         sound_play(SE_OJ_IRON_CAGE_BREAK, a->position);
         collectibles_pop(OBJ_STARBIT, actor_centre(a), a->up, 1);
         switch_set(actor_switch_key(a, SWITCH_DEAD), true);
-        actor_defeat(a, false);
+        actor_set_state(a, 1, ANIM_TRASH_BREAK);               // it flies apart
+        actor_restart_anim(a, ANIM_TRASH_BREAK);
     }
     chest_struck(NULL, at);
 }
-static void trash_think(Actor* a){ actor_block_mario(a, FX(120), FX(150)); }
+static void trash_think(Actor* a){
+    if(a->state){ if(a->timer >= anim_length_of(actor_model(a), ANIM_TRASH_BREAK)) a->active = 0; return; }
+    a->anim_frame = 0;                                         // its only animation is the one of breaking
+    actor_block_mario(a, FX(120), FX(150));
+}

@@ -74,12 +74,13 @@ void screen_sky(const void* sky, int32_t yaw, int32_t pitch) {
 
 // --- the galaxies' own skies, by tools/skies.py: all around at once, 512 pixels for the full turn and 256 from pole to pole -------------
 #include "skies.h"
-static const struct { const char *stage, *sky; } g_skies[] = {SKIES {NULL, NULL}};
+static const struct { const char *stage, *sky; bool lies; } g_skies[] = {SKIES {NULL, NULL}};
 bool screen_sky_round(const char* stage, const int32_t front[3], const int32_t up[3], int lens) {
-    static const void* found; static const char* asked;
+    static const void* found; static const char* asked; static bool lies;                 // lies: on its side, see skies.py
+    s32 turned[2][3];
     if (asked != stage) {
         asked = stage; found = NULL;
-        for (int i = 0; g_skies[i].stage; i++) if (!strcmp(g_skies[i].stage, stage)) found = &g_skies[i].sky;
+        for (int i = 0; g_skies[i].stage; i++) if (!strcmp(g_skies[i].stage, stage)) { found = &g_skies[i].sky; lies = g_skies[i].lies; }
     }
     if (!found) return false;
     if (g_shown != found) {
@@ -91,6 +92,14 @@ bool screen_sky_round(const char* stage, const int32_t front[3], const int32_t u
         fread(row, 1, 512, f); for (int i = 1; i < 256; i++) BG_PALETTE[i] = row[i];
         for (int y = 0; y < 256; y++) { fread(row, 1, 512, f); for (int x = 0; x < 256; x++) BACK[y * 256 + x] = row[x]; }
         fclose(f); g_shown = found; g_wide = true;
+    }
+    if (lies) {
+        static const float way[2] = {SKY_LIES};
+        for (int i = 0; i < 2; i++) {
+            const s32* v = i ? up : front;
+            turned[i][0] = -way[0] * v[0] + way[1] * v[1]; turned[i][1] = v[2]; turned[i][2] = way[1] * v[0] + way[0] * v[1];
+        }
+        front = turned[0]; up = turned[1];
     }
     // The picture is flat, the sky is not: it lies as the middle of the screen needs it. Short of the poles it stops
     float x = front[0], y = front[1], z = front[2], flat = sqrtf(x * x + y * y), all = sqrtf(flat * flat + z * z);

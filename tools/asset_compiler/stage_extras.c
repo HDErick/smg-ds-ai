@@ -274,7 +274,7 @@ static int camera_type(const char *s, const char *path, int line) {
         "CAM_TYPE_EYEPOS_FIX", "CAM_TYPE_EYEPOS_FIX_THERE", "CAM_TYPE_CHARMED_FIX", "CAM_TYPE_TOWER",
         "CAM_TYPE_TOWER_POS", "CAM_TYPE_OBJ_PARALLEL", "CAM_TYPE_CUBE_PLANET", "CAM_TYPE_FRONT_AND_BACK",
         "CAM_TYPE_TRUNDLE", "CAM_TYPE_MEDIAN_PLANET", "CAM_TYPE_WATER_FOLLOW", "CAM_TYPE_SPIRAL_DEMO",
-        "CAM_TYPE_CHARMED_VECREG_TOWER", "CAM_TYPE_MEDIAN_TOWER",
+        "CAM_TYPE_CHARMED_VECREG_TOWER", "CAM_TYPE_MEDIAN_TOWER", "CAM_TYPE_2D_SLIDE",
     };
     for (int i = 0; i < CAM_TYPE_COUNT; i++)
         if (!strcmp(names[i], s)) return i;
@@ -1001,8 +1001,8 @@ StageCamera camera_to_asset(const CameraDef *c) {
     a.dist = fx(c->dist);
 
     int axis_dir = c->type == CAM_TOWER || c->type == CAM_TOWER_POS || c->type == CAM_FRONT_AND_BACK ||
-                   c->type == CAM_TRUNDLE || steered;
-    int up_dir = c->type == CAM_POINT_FIX || c->type == CAM_CHARMED_FIX;
+                   c->type == CAM_TRUNDLE || c->type == CAM_SLIDE || steered;
+    int up_dir = c->type == CAM_POINT_FIX || c->type == CAM_CHARMED_FIX || c->type == CAM_SLIDE;
     for (int k = 0; k < 3; k++) {
         a.offset[k] = fx(c->offset[k]);
         a.wpoint[k] = fx(c->wpoint[k]);

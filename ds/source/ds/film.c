@@ -280,8 +280,8 @@ bool film_play(const char* name) {
     }
     g_film_worst = worst; g_film_late = late; (void)all;
 #ifdef FILM_STATS
-    ds_die("%s: %lu pictures\naverage %lu us, worst %lu us\nlate %lu, sound at %lu of %lu\nread %lu draw %lu edges %lu\ncolours %lu sound %lu us", name, made, (u32)((u64)(all << 8) * 1000 / 33514 / made), (u32)((u64)worst * 1000 / 33514), late, snd_time(SND_MUSIC), end_time,
-           g_part[0] / made / 33, g_part[1] / made / 33, g_part[2] / made / 33, g_part[3] / made / 33, g_part[4] / made / 33);
+    ds_die("%s: %lu pictures\naverage %lu us, worst %lu us\nlate %lu, sound at %lu of %lu\nread %lu draw %lu edges %lu\ncolours %lu sound %lu us\n%s", name, made, (u32)((u64)(all << 8) * 1000 / 33514 / made), (u32)((u64)worst * 1000 / 33514), late, snd_time(SND_MUSIC), end_time,
+           g_part[0] / made / 33, g_part[1] / made / 33, g_part[2] / made / 33, g_part[3] / made / 33, g_part[4] / made / 33, snd_gaps());
 #endif
     snd_stop(SND_MUSIC); screen_film(NULL); fclose(in); text_close(&text);
     for (int i = 0; i < g_show.places; i++) free(g_show.block[i]);

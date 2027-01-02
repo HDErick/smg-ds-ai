@@ -143,8 +143,10 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
     const ViewMode* mode = view_mode();
     fx reach = mode->figure_depth * gx_reach() >> 8;
     if(megaleg_camera_on()) reach = fx_max(reach, 4 * FX(14000));                   // it is as tall as others are far away
-    const v3* arena = bowser_arena();
-    gx_only(arena ? &arena->x : NULL, FX(1500));
+    const v3 *arena = bowser_arena(), *web = tomb_arena(), *dump = clean_arena();
+    if(web) arena = web;
+    if(dump) arena = dump;
+    gx_only(arena ? &arena->x : NULL, web ? FX(3500) : dump ? FX(CLEAN_ACROSS) : FX(1500));
     scene_loading_frame();
     scene_draw_stage(false);
     if(g_has_far_stage) scene_draw_stage(true);
@@ -152,9 +154,10 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
     STAT(1);
     for(int i = 0; i < game->figure_count; i++){
         Figure* figure = game->figures[i];
-        if(extra_figure_is(figure) && gx_crowded()) continue;                       // the last flames of many
-        if(figure != &game->player.figure){
-            if(arena && v3_length_squared64(v3_sub(figure->position, *arena)) > (uint64_t)FX(6000) * FX(6000)) continue;
+        bool kept = scene_keeps(figure);                                            // part of a scene
+        if(extra_figure_is(figure) && !kept && gx_crowded()) continue;                       // the last flames of many
+        if(figure != &game->player.figure && !kept){
+            if(arena && !scene_on() && v3_length_squared64(v3_sub(figure->position, *arena)) > (uint64_t)FX(6000) * FX(6000)) continue;
             v3 at = xform_point(&view.to_screen, v3_add(figure->position, V3(0, 0, FXC(0.4f))));
             if((((view_clip_mask(at) & CLIP_SIDES) && !scene_figure_view_bounds(figure, &view)) ||
                 at.z > reach) &&
@@ -166,6 +169,7 @@ __attribute__((noinline)) static void draw_scene(uint8_t* framebuffer, Game* gam
         scene_draw_figure(framebuffer, figure, &view);
     }
     fires_show(&view);
+    tomb_web_show(&view);
     STAT(2);
     oceanbowl_queue(&view);
     rides_skins(&view);

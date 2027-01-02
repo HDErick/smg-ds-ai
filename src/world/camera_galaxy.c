@@ -477,6 +477,14 @@ static void gcam_pose(const StageCamera* cp, const CamTarget* t, const KeyState*
         c->up = gcam_v32(cp->up);
         break;
     }
+    case CAM_SLIDE: {
+        v3 w = gcam_v32(cp->wpoint), line = gcam_v32(cp->axis);
+        w = v3_add(w, v3_scale14(line, v3_dot14(v3_sub(t->pos, w), line)));
+        c->watch = v3_add(w, v3_sub(gcam_watch(cp, t, false), t->pos));
+        c->eye = v3_add(c->watch, gcam_v32(cp->offset));
+        c->up = gcam_v32(cp->up);
+        break;
+    }
     case CAM_CHARMED_FIX: {
         v3 base = gcam_v32(cp->wpoint);
         v3 f = v3_direction14(v3_sub(t->pos, base), zup);
@@ -1061,7 +1069,7 @@ static bool camera_galaxy_update(fx dt, const KeyState* keys){
                                       : GCAM_DIST_CAP;
 
     int anchor_height = cp->type == CAM_CHARMED_VECREG_TOWER || cp->type == CAM_MEDIAN_TOWER ||
-                                cp->type == CAM_TRUNDLE               ? 0
+                                cp->type == CAM_TRUNDLE || cp->type == CAM_SLIDE ? 0
                         : level_camera_low_anchor(cp, source, chunk)                    ? 80
                                                                                         : -1;
     bool fixed = gcam_fixed_camera() && cp->type == CAM_POINT_FIX;
@@ -1073,7 +1081,7 @@ static bool camera_galaxy_update(fx dt, const KeyState* keys){
     bool snapped = c->snap;
     c->parity = !c->parity;
 
-    bool side_view = cp->type == CAM_TRUNDLE || fixed || framed;
+    bool side_view = cp->type == CAM_TRUNDLE || cp->type == CAM_SLIDE || fixed || framed;
     if(!side_view) gcam_collide(&eye, &watch, reset && snapped, &c->col_len, &c->col_hit, c->parity);
     if(c->snap){
         c->snap = false;

@@ -513,7 +513,7 @@ static void pearl_think(Actor* a){
 
 // --- drawing ------------------------------------------------------------------------------------------------------------------
 static bool globe_hidden(const Actor* a){ return true; }     // drawn here, as it rolls about every axis
-static void rides_skins(const CameraView* view){ ocean_rings_draw(view); garden_skins(view); }              // after the level, once the DS knows the camera
+static void rides_skins(const CameraView* view){ ocean_rings_draw(view); bowl_sea_draw(); ball_sea_draw(); garden_skins(view); }              // after the level, once the DS knows the camera
 static void rides_figures(const CameraView* view){
     surf_figures(view);
     for(int i = 0; i < g_game.actor_count; i++){

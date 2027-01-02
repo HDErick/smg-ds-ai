@@ -184,9 +184,9 @@ static uint16_t bot_fight(Actor* a){
     case OBJ_BOSSKAMECK2: {
         Actor* shell = actor_active_at(g_kamella.held_shell, OBJ_JETTURTLE);
         if(shell && shell->state == JET_TURTLE_HELD){
-            if((a->state != KAMELLA_HIDEEND && a->state != KAMELLA_ATTACKWAIT && a->state != KAMELLA_SUMMONWAIT) || g_bot.wait) return 0;
+            if((a->state != KAMELLA_MOVE && a->state != KAMELLA_HIDEEND && a->state != KAMELLA_ATTACKWAIT && a->state != KAMELLA_SUMMONWAIT) || g_bot.wait) return 0;
             v3 from;            // from open ground near her, not from behind a wall
-            if(!bot_find_clear(a, &from)) from = p->figure.position;
+            if(kamella_is_first() || !bot_find_clear(a, &from)) from = p->figure.position;
             bot_place(from, a->position);
             bot_say("THROW", v3_dot14(v3_sub(a->position, p->figure.position), p->up), v3_length_exact(v3_sub(a->position, p->figure.position)));
             g_bot.wait = 40;

@@ -33,7 +33,11 @@ static void new_objects_reset(void){
     bowser_reset();
     bowserjr_reset();
     megaleg_reset();
+    tarantox_reset();
+    kingfin_reset();
+    gunner_reset();
     rides_reset();
+    clean_reset();
     finds_reset();
     thwomps_reset();
 }
@@ -237,9 +241,11 @@ static void timer_coin_block_think(Actor* a){
 // --- a figure that belongs to no object of its own --------------------------------------------------------------------------
 #define EXTRAS 40
 static Figure g_extras[EXTRAS] EWRAM_BSS;
+static uint8_t g_extras_faded[EXTRAS];     // 1..30: see-through
 static int g_extras_n;
 static Figure* extra_figure(const uint8_t* model, v3 at, v3 up, v3 front){
     if(g_extras_n >= EXTRAS || g_game.figure_count >= MAX_FIGURES) return NULL;
+    g_extras_faded[g_extras_n] = 0;
     Figure* f = &g_extras[g_extras_n++];
     figure_init(f, model);
     f->position = at;
@@ -251,6 +257,7 @@ static Figure* extra_figure(const uint8_t* model, v3 at, v3 up, v3 front){
     return f;
 }
 static bool extra_figure_is(const Figure* f){ return f >= g_extras && f < g_extras + EXTRAS; }
+__attribute__((noinline)) static uint8_t extra_faded(const Figure* f){ return extra_figure_is(f) ? g_extras_faded[f - g_extras] : 0; }
 static void extra_figure_show(Figure* f){
     figure_update_transform(f);
     g_game.figures[g_game.figure_count++] = f;
@@ -618,8 +625,8 @@ static void rolling_blocks_figures(const CameraView* view){
     }
 }
 
-// --- Beach Bowl's two Thwomps. The comet mission has them 2.5 times as fast -----------------------------------------------------
-#define THWOMPS ((int)(sizeof beach_thwomps / sizeof *beach_thwomps))
+// --- Thwomps (Dossun.cpp in Petari). Beach Bowl's comet mission has them 2.5 times as fast -------------------------------------------
+#define THWOMPS ((int)(sizeof thwomps / sizeof *thwomps))
 #define THWOMP_KEY 0x12000
 static int32_t g_stones_time;
 #define X 418
@@ -633,21 +640,28 @@ static const int16_t thwomp_solid[12][9] = {
 #undef X
 #undef Y
 #undef Z
-static struct { fx height; int16_t timer; } g_thwomps[THWOMPS] EWRAM_BSS;
-static bool thwomp_here(int i){ return g_game.stage_index == STAGE_BEACHBOWL && (beach_thwomps[i].missions >> (g_game.scenario - 1) & 1); }
+static struct { fx height; int16_t timer; bool waits; } g_thwomps[THWOMPS] EWRAM_BSS;          // waits: for its switch, the first time
+static bool thwomp_here(int i){ return g_game.stage_index == thwomps[i].stage && (thwomps[i].missions >> (fx_max(g_game.scenario, 1) - 1) & 1); }
+static bool thwomp_quick(void){ return g_game.stage_index == STAGE_BEACHBOWL && g_game.scenario == 4; }
 static v3 thwomp_place(int i){
-    const PlacedBlock* b = &beach_thwomps[i];
+    const Thwomp* b = &thwomps[i];
     return v3_add(V3(b->pos[0], b->pos[1], b->pos[2]), v3_scale14(v3_from_i16(b->up), g_thwomps[i].height));
 }
 static void thwomp_step(int i, v3 from_base){                 // waits above, trembles, falls, lies there, rises
-    const PlacedBlock* b = &beach_thwomps[i];
-    int fives = g_game.scenario == 4 ? 5 : 2;                 // speed in halves: 2.5 or 1
+    const Thwomp* b = &thwomps[i];
+    int fives = thwomp_quick() ? 5 : 2;                 // speed in halves: 2.5 or 1
 #define AT_SPEED(ticks) ((ticks) * 2 / fives)
     fx high = FX(b->height);
-    int hold = AT_SPEED(156), sign = hold + AT_SPEED(24), fall = AT_SPEED(b->height / 30), down = sign + fall,
+    int hold = AT_SPEED(fx_max(b->wait - 24, 0)), sign = hold + AT_SPEED(24), fall = AT_SPEED(b->height / 30), down = sign + fall,
         lie = down + AT_SPEED(120), rise = AT_SPEED(b->height / 10);
 #undef AT_SPEED
+    if(g_thwomps[i].waits){
+        if(!switch_on(b->start)) return;
+        g_thwomps[i].waits = false;
+        g_thwomps[i].timer = (int16_t)hold;
+    }
     int t = ++g_thwomps[i].timer;
+    if(t == hold + 1) sound_play(SE_OJ_DOSSUN_FALL_SIGN, thwomp_place(i));
     if(t <= hold) g_thwomps[i].height = high;
     else if(t <= sign) g_thwomps[i].height = high + ((t & 2) ? FX(8) : -FX(8));
     else if(t <= down){
@@ -655,39 +669,44 @@ static void thwomp_step(int i, v3 from_base){                 // waits above, tr
         g_thwomps[i].height = high - mul14(high, mul14(part, part));
         v3 up = v3_from_i16(b->up), front = v3_from_i16(b->front);
         fx above = v3_dot14(from_base, up);
-        if(above > -FX(20) && above < g_thwomps[i].height + FX(160) && fx_abs(v3_dot14(from_base, front)) < FX(297) &&
-           fx_abs(v3_dot14(from_base, v3_cross14(up, front))) < FX(419)) mario_damage(thwomp_place(i), 1);
+        if(above > -FX(20) && above < g_thwomps[i].height + FX(160) && fx_abs(v3_dot14(from_base, front)) < FX(297) * b->scale / 64 &&
+           fx_abs(v3_dot14(from_base, v3_cross14(up, front))) < FX(419) * b->scale / 64) mario_damage(thwomp_place(i), 1);
+        sound_hold(SE_OJ_LV_DOSSUN_FALL, thwomp_place(i), 256, 128);
         if(t == down){
             uint64_t away = v3_length_squared64(from_base);
-            if(away < (uint64_t)FX(3500) * FX(3500)){
-                audio_play_effect(SFX_HIPDROP_LAND, 3);
-                camera_shake(away < (uint64_t)FX(2000) * FX(2000) ? 2 : 1);
-            }
+            sound_play(SE_OJ_DOSSUN_LAND, thwomp_place(i));
+            if(away < (uint64_t)FX(3500) * FX(3500)) camera_shake(away < (uint64_t)FX(2000) * FX(2000) ? 2 : 1);
         }
     } else if(t <= lie) g_thwomps[i].height = 0;
-    else if(t < lie + rise) g_thwomps[i].height = mul14(high, N14_ONE * (t - lie) / rise);
-    else g_thwomps[i].timer = 0;
+    else if(t < lie + rise){
+        g_thwomps[i].height = mul14(high, N14_ONE * (t - lie) / rise);
+        sound_hold(SE_OJ_LV_DOSSUN_UPPER, thwomp_place(i), 256, 128);
+    } else {
+        g_thwomps[i].timer = 0;
+        sound_play(SE_OJ_DOSSUN_STOP, thwomp_place(i));
+    }
 }
 static void stones_reset(void);
 static void thwomps_reset(void){
     stones_reset();
     for(int i = 0; i < THWOMPS; i++){
-        g_thwomps[i].height = FX(beach_thwomps[i].height);
+        g_thwomps[i].height = FX(thwomps[i].height);
         g_thwomps[i].timer = 0;
+        g_thwomps[i].waits = thwomps[i].start >= 0;
     }
 }
 static void thwomps_tick(void){
     v3 mario = g_game.player.figure.position;
     for(int i = 0; i < THWOMPS; i++){
         if(!thwomp_here(i)) continue;
-        const PlacedBlock* b = &beach_thwomps[i];
+        const Thwomp* b = &thwomps[i];
         v3 d = v3_sub(mario, V3(b->pos[0], b->pos[1], b->pos[2]));
         if(fx_abs(d.x) > FX(8000) || fx_abs(d.y) > FX(8000) || fx_abs(d.z) > FX(8000)) continue;
         if(g_game.scene == SCENE_PLAY) thwomp_step(i, d);
         if(fx_abs(d.x) > FX(2500) || fx_abs(d.y) > FX(2500) || fx_abs(d.z) > FX(2500)) continue;
         int s = movers_alloc(THWOMP_KEY + i, thwomp_solid, 12);
         if(s < 0) continue;
-        MoverFrame f = mover_frame_of(thwomp_place(i), v3_from_i16(b->up), v3_from_i16(b->front), N14_ONE);
+        MoverFrame f = mover_frame_of(thwomp_place(i), v3_from_i16(b->up), v3_from_i16(b->front), N14_ONE * b->scale / 64);
         movers_place(s, &f);
         movers_enable(s, true);
     }
@@ -696,8 +715,10 @@ static void thwomps_figures(const CameraView* view){
     for(int i = 0; i < THWOMPS; i++){
         v3 at = thwomp_place(i), d = v3_sub(at, g_game.camera.position);
         if(!thwomp_here(i) || fx_abs(d.x) + fx_abs(d.y) + fx_abs(d.z) > FX(12000) || !view_sphere_visible(view, at, FX(1050))) continue;
-        Figure* f = extra_figure(figure_dossun, at, v3_from_i16(beach_thwomps[i].up), v3_from_i16(beach_thwomps[i].front));
-        if(f) extra_figure_show(f);
+        Figure* f = extra_figure(figure_dossun, at, v3_from_i16(thwomps[i].up), v3_from_i16(thwomps[i].front));
+        if(!f) return;
+        f->scale = V3(thwomps[i].scale, thwomps[i].scale, thwomps[i].scale);
+        extra_figure_show(f);
     }
 }
 
@@ -784,6 +805,25 @@ static void show_figures(void){
     }
 }
 #endif
+// The shaft and the knob of every pole whose foot is drawn, or would be if it were not below the picture
+static void poles_figures(void){
+    int n = g_game.figure_count;
+    for(int i = 0; i < n; i++){
+        const Figure* foot = g_game.figures[i];
+        size_t offset = (size_t)((const uint8_t*)foot - (const uint8_t*)g_game.actors);
+        if(offset >= sizeof g_game.actors) continue;
+        const Actor* a = (const Actor*)((const uint8_t*)foot - offsetof(Actor, figure));
+        if(a->type != OBJ_POLE) continue;
+        int16_t s[3];
+        actor_stage_scale(a, s);
+        int height = 100 * s[1] / 256;
+        Figure* f = extra_figure(figure_pole_shaft, v3_add(a->position, v3_scale14(a->up, FX(121))), a->up, a->front);
+        if(f){ f->scale.z = 64 * (height - 35 - 121) / 144; extra_figure_show(f); }      // from the top of the foot to the inside of the knob
+        f = extra_figure(figure_pole_knob, v3_add(a->position, v3_scale14(a->up, FX(height))), a->up, a->front);
+        if(f) extra_figure_show(f);
+    }
+}
+
 static void new_objects_figures(const CameraView* view){
     g_extras_n = 0;
 #ifdef SHOW_FIGURES
@@ -799,29 +839,32 @@ static void new_objects_figures(const CameraView* view){
     bowserjr_figures(view);
     lava_reactor_figures(view);
     megaleg_figures(view);
+    tomb_figures(view);
+    fin_figures(view);
+    gunner_figures(view);
     rides_figures(view);
     finds_figures(view);
+    poles_figures();
     moving_parts_figures(view);
+    thwomps_figures(view);
     if(g_game.stage_index == STAGE_FREEZEFLAME) ice_blocks_figures(view);
     if(g_game.stage_index == STAGE_BEACHBOWL){
         rolling_blocks_figures(view);
-        thwomps_figures(view);
         stones_figures(view);
     }
 }
 
-// Poles: only their length follows the scale of the level, not their thickness. Climbing is the engine's own (pole.c)
+// Poles, 100 units for each of the level's scale: foot and knob have their size, only the shaft between them is stretched, as the two joints
+// of the original do it. Climbing is the engine's own (pole.c)
 static void pole_init(Actor* a, const StageObject* o){
-    int16_t s[3];
     (void)o;
-    actor_stage_scale(a, s);
-    a->figure.scale = V3(64 * s[0] / 256, 64 * s[2] / 256, 64 * s[1] / 256);      // across, along, up
+    a->figure.scale = V3(64, 64, 64);
     a->state = PO_FREE;
 }
 static fx pole_extent(const Actor* a){
     int16_t s[3];
     actor_stage_scale(a, s);
-    return FX(136) * s[1] / 256;
+    return FX(100) * s[1] / 256 + FX(60);
 }
 
 static void new_objects_solid(void){                          // what Mario can stand on or run into
@@ -831,8 +874,10 @@ static void new_objects_solid(void){                          // what Mario can 
         switch_objects_tick();
     }
     moving_parts_tick();
+    thwomps_tick();
     thrown_tick();
     hipdrop_target_update();
+    tomb_keep_mario();
     dyncol_clear();
     garden_solid(mario);
     bowser_solid(mario);

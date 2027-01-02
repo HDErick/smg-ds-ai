@@ -84,7 +84,7 @@ static void make_dirty(void) {
     u32 x = DIRTY * 2654435769u + 1;
 #define JUNK (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
     for (u32* p = (u32*)(((u32)sbrk(0) + 3) & ~3u); p < (u32*)fake_heap_end; p++) *p = JUNK;
-    for (u32* p = (u32*)0x2FF1C00; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = JUNK;
+    for (u32* p = (u32*)0x2FF2400; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = JUNK;
     vramSetBankA(VRAM_A_LCD); vramSetBankB(VRAM_B_LCD); vramSetBankC(VRAM_C_LCD); vramSetBankD(VRAM_D_LCD); vramSetBankE(VRAM_E_LCD);
     vramSetBankF(VRAM_F_LCD); vramSetBankG(VRAM_G_LCD); vramSetBankH(VRAM_H_LCD); vramSetBankI(VRAM_I_LCD);
     for (u32* p = (u32*)0x06800000; p < (u32*)0x068A4000; p++) *p = JUNK;
@@ -99,7 +99,7 @@ void ds_init(void) {
 #endif
     screen_init();
 #ifdef STATS
-    for (u32* p = (u32*)0x2FF1C00; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = 0x57AC57AC;
+    for (u32* p = (u32*)0x2FF2400; p < (u32*)__builtin_frame_address(0) - 64; p++) *p = 0x57AC57AC;
 #endif
     cpuStartTiming(0);
     text_on();
@@ -148,7 +148,7 @@ void level_free_all(void) { while (g_blocks) { Block* b = g_blocks; g_blocks = b
 extern char *fake_heap_start, *fake_heap_end;
 static u32 heap_size(void) { return fake_heap_end - fake_heap_start; }
 
-static long stack_used(void) { const u32* p = (u32*)0x2FF1C00; while (*p == 0x57AC57AC) p++; return 0x2FF3E80 - (long)p; }
+static long stack_used(void) { const u32* p = (u32*)0x2FF2400; while (*p == 0x57AC57AC) p++; return 0x2FF3E80 - (long)p; }
 
 // The frames that took longest, not counting level changes: {frame, logic, draw, reading, pages, of them new}
 static u32 g_slow[8][6];
@@ -268,6 +268,9 @@ const char* ds_stats(uint32_t logic, uint32_t draw, uint32_t total, const int32_
 #ifdef TEST_NOTE
     extern char g_test_note[];            // test aid: text from a TEST_TICK
     t += siprintf(t, "%s", g_test_note);
+#endif
+#ifdef SOUND_GAPS
+    t += siprintf(t, "%s", snd_gaps());
 #endif
 #ifdef CARD_TEST
     extern u32 g_card_commands, g_card_sectors, g_start_ticks, g_start_pages, g_start_commands, g_start_sectors;

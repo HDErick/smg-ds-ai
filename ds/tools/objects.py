@@ -48,10 +48,16 @@ KILOBYTES = 1, 2, 4           # for all pictures of a figure
 DETAILED = dict(fine=4.5, least=350, most=700, kilobytes=(2, 4, 8))      # the "detailed" version
 # other models of the same character by the original's artists, with their number of triangles left as it is
 OTHERS = {("luiginpc", "original"): dict(model="ObjectData/LuigiNPCLow.arc:luiginpclow.bdl", least=700, most=700, kilobytes=(4, 8), leave=(8, 9, 10, 12), eyes=(5, (2, 3, 4))),
+          ("peach", "original"): dict(lit=True, solid=True, eyes=(6, (7, 0, 1)), dear={6: 10}, plain=((0.46, 0.76, 0.48, 0.81), (0.46, 0.19)), kilobytes=(4, 8)),
+          # the finer one is for the pictures without Bowser, the simpler one for all others (scene_detail in scenes.c)
+          ("spidergland", "original"): dict(middle=56), ("spiderspot", "original"): dict(middle=104),      # up to seven at once on Tarantox, in pictures that are full without them
+          ("elbazooka", "original"): dict(least=460, most=470, middle=250), ("elbazookabase", "original"): dict(least=140, most=160, middle=70),       # alone on his planet in Toy Time
+          ("trash", "original"): dict(least=190, most=190, middle=64, far=(0, 1, 4, 12)),                                         # fifteen at once, around a robot with Bob-ombs
+          ("peach", "detailed"): dict(lit=True, solid=True, eyes=(6, (7, 0, 1)), dear={6: 10}, plain=((0.46, 0.76, 0.48, 0.81), (0.46, 0.19)), least=1000, most=1000, middle=400, points=640, kilobytes=(8,)),
           ("luiginpc", "detailed"): dict(model="ObjectData/LuigiNPCMiddle.arc:luiginpcmiddle.bdl", least=700, most=700, kilobytes=(8,), leave=(8, 9, 10, 12), eyes=(5, (2, 3, 4)))}
 TOOL = os.path.join(HERE, "..", "build", "pictures")
 ADDED = os.path.join(HERE, "..", "build", "galaxies", "figures")       # what galaxy.py made of the figures in galaxies.json
-CLOSE = "koopa beam_robot beam_robot_head runaway penguincoach meteor fireball_hot lavabubble bowser_shell bowser_rock jr_pod sling_pod".split()      # of these "detailed", unless figures.json says something else
+CLOSE = "peach koopajr koopajrship koopa beam_robot beam_robot_head runaway penguincoach meteor fireball_hot lavabubble bowser_shell bowser_rock jr_pod sling_pod".split()      # of these "detailed", unless figures.json says something else
 LEAST = 0.004                 # of the size: smaller bulges are not worth a triangle
 
 
@@ -119,6 +125,7 @@ class Original(H.Mesh):
         mat, _ = j3d.sec["MAT3"]; init, remap, cull = (mat + G.u32(data, mat + 0x0C + 4 * k) for k in (0, 1, 4))
         self.both = [G.u32(data, cull + 4 * data[init + 0x14C * G.u16(data, remap + 2 * i) + 1]) == 0 for i in range(len(self.info))]      # seen from both sides
         self.pos, self.raw, self.skin, self.paint, ids, faces = [], [], [], {}, {}, []
+        self.order = list(dict.fromkeys(m for m, _, _ in model.shapes))      # the materials as galaxy.py numbers them, by where they first come
         for (m, verts, tris), placed in zip(model.shapes, H.J.bind_geometry(model)):
             s = self.surfaces[m]; src = s.source(s.first[0]) if s.first else None; array = model.arrays.get(13 + src) if src is not None else None; corner = []
             shine = next(((c, k) for c, k in filter(None, s.orders) if c < 8 and k < 8 and s.maps[k] and s.gens[c] and s.gens[c][1] == 1), None) if not s.first else None
@@ -190,7 +197,7 @@ class Original(H.Mesh):
         for s in self.surfaces:
             if s.first: s.picture = lambda *a, s=s, **k: picture(s, *a, **k)
 
-    def paint_eyes(self, face, layers):
+    def paint_eyes(self, face, layers, dark=None, skin=None):
         """The eyelids and eyes, which lie just in front of the face, onto its picture (see painted_face in hires.py)"""
         s = self.surfaces[face]; plain = lambda t: t.levels[0]; w, h = 128, 128; px = s.picture([1.0] * 3, w, h); over = {}
         for m in layers: o = self.surfaces[m]; q = o.picture([1.0] * 3, 64, 64); a = [o.maps[o.first[1]].average((x + 0.5) / 64, (y + 0.5) / 64, 1 / 64, 1 / 64)[3] for y in range(64) for x in range(64)]; over[m] = bytes(v for p, k in zip(q, a) for v in (*p[:3], 255 if k >= 0.5 else 0)), 64, 64
@@ -198,6 +205,18 @@ class Original(H.Mesh):
         out = H.painted_face(Flat, bytes(v for p in px for v in p), {100 + m: over[m] for m in layers}, w, h); done = [tuple(out[i:i + 4]) for i in range(0, len(out), 4)]
         s.full = lambda: ((w, h), (False, False)); s.picture = lambda paint, wide=w, high=h, half=None: [done[y * h // high * w + x * w // wide] for y in range(high) for x in range(wide)]
         self.faces = [f for f in self.faces if self.material[f[0][1]] not in layers]
+        if dark:                                                  # the hollows behind the eyelids, all of one spot of the picture
+            for y in range(int(dark[1] * h), int(dark[3] * h) + 1):
+                for x in range(int(dark[0] * w), int(dark[2] * w) + 1): done[y * w + x] = done[int(skin[1] * h) * w + int(skin[0] * w)]
+        moved = [a != b[:3] for a, b in zip((tuple(p[:3]) for p in done), px)]; near = {}                # where they are, the face keeps its points
+        def eye(f):
+            u = [self.uv(c) for c in f]; box = [(int(min(p[k] for p in u) * n), int(max(p[k] for p in u) * n)) for k, n in enumerate((w, h))]
+            return any(moved[y % h * w + x % w] for y in range(box[1][0], box[1][1] + 1) for x in range(box[0][0], box[0][1] + 1))
+        for i, f in enumerate(self.faces):
+            k = f[0][1]
+            if self.material[k] != face or not eye(f): continue
+            if k not in near: near[k] = max(self.material) + 1; self.material[near[k]] = face; self.weight[near[k]] = 300 * self.weight[k]
+            self.faces[i] = tuple((c[0], near[k], c[2]) for c in f)
 
     def uv(self, c): m = self.material[c[1]]; return tuple(x / self.long[m] for x in c[2])
 
@@ -227,8 +246,12 @@ def original(cfg, version, doubts, less=1.0):
     if len(pieces) > 1: how.update(most=min(max(how["most"], round(len(tris) * (1.3 if version == "detailed" else 1.0))), 900), kilobytes=(4, 8) if version == "detailed" else (2, 4, 8))
     if disc:                                                      # the figure is the model as it stands on the disc
         skin = None; mesh = Original(H.J.Model(H.dump.load("ObjectData/%s.arc:%s.bdl" % (disc["model"], disc["model"].lower())))); full = len(mesh.faces); size = max(max(p[k] for p in points) - min(p[k] for p in points) for k in range(3))
+        if "joints" in disc: mesh.faces = [f for f in mesh.faces if max((w, j) for j, w in mesh.skin[f[0][0]].items())[1] in disc["joints"]]      # as pieces_with() in galaxy.py
         leave = disc.get("without", ())
         if disc.get("above"): mesh.from_above(disc["model"], leave, *disc["above"]); leave = (); how.update(fine=99, least=0, most=2 * len(mesh.faces), kilobytes=(2, 4, 8))
+        leave = {mesh.order[k] for k in leave}                    # galaxies.json counts as galaxy.py does; only plates from above go by material
+        if "between" in disc:                                      # as in galaxy.py
+            low, high, zero, *reach = disc["between"]; tops = lambda f: [mesh.pos[c[0]][1] for c in f]; mesh.faces = [f for f in mesh.faces if low < min(tops(f)) and max(tops(f)) < high and not (reach and max(tops(f)) < reach[0])]; mesh.pos = [(p[0], p[1] - zero, p[2]) for p in mesh.pos]
         if "constant" in disc:
             for x in mesh.surfaces: x.consts[0] = [v / 255 for v in disc["constant"]]
     else:
@@ -236,8 +259,10 @@ def original(cfg, version, doubts, less=1.0):
         for f in cfg["files"]: fig.build(f)
         first = next(op for op in main["prog"] if op[0] == "v"); mesh = Original(H.J.Model(H.dump.load(how["model"])) if "model" in how else fig.srcs[0].model); full = len(mesh.faces); size = max(max(p[k] for p in points) - min(p[k] for p in points) for k in range(3))
     mesh.faces = [f for f in mesh.faces if mesh.material[f[0][1]] not in leave]
-    if "model" in how: mesh.plain()
-    if "eyes" in how: mesh.paint_eyes(*how["eyes"])
+    if "model" in how or "lit" in how: mesh.plain()
+    if "solid" in how: mesh.both = [False] * len(mesh.both)       # drawn from both sides on the disc, but no inside of it can be seen
+    if "eyes" in how: mesh.paint_eyes(*how["eyes"], *how.get("plain", ()))
+    for k, m in mesh.material.items(): mesh.weight[k] *= how.get("dear", {}).get(m, 1)
     joint = cfg.get("joint")
     if joint is not None:
         mine = [f for f in mesh.faces if all(max((w, j) for j, w in mesh.skin[c[0]].items())[1] == joint for c in f if mesh.skin[c[0]])]
@@ -282,7 +307,8 @@ def original(cfg, version, doubts, less=1.0):
     if off[int(len(off) * 0.9)] > 0.16: doubts.append("another shape (%.0f%% off)" % (100 * off[int(len(off) * 0.9)]))
     turned = sum(dot(real.n[real.near(m)[1]], n) for m, n in zip(low.mid, low.n)) >= 0
     normal = list(mesh.normal); levels, count = [], len(tris)
-    for target in (min(max(round(count * how["fine"]), how["least"]), how["most"]) * less, max(round(0.4 * count) if "pieces" in cfg else count, MIDDLE_LEAST)):
+    for target in (min(max(round(count * how["fine"]), how["least"]), how["most"]) * less, how.get("middle") or max(round(0.4 * count) if "pieces" in cfg else count, MIDDLE_LEAST)):
+        if levels and "far" in how: mesh.faces = [f for f in mesh.faces if mesh.material[f[0][1]] in how["far"]]         # only these materials from further away
         double = sum(mesh.both[mesh.material[f[0][1]]] for f in mesh.faces) / len(mesh.faces); mesh.simplify(round(target / (1 + double)), 1.0, mesh.weight); levels.append(list(mesh.faces))
         if len(levels) == 1 and len(levels[0]) * (1 + double) > 1.4 * how["most"]:
             doubts.append("cannot be simplified enough"); mesh.faces = without_smallest(mesh, base, how["most"] / (1 + double)); levels = [list(mesh.faces)]
@@ -290,7 +316,7 @@ def original(cfg, version, doubts, less=1.0):
         levels = levels[:1]
         if len(levels[0]) * (1 + double) > 500 and not (skin and cfg.get("keys")): mesh.faces = list(levels[0]); levels.append(list(without_smallest(mesh, base, 0.45 * len(levels[0]))))
     used = sorted({c[0] for f in levels[0] for c in f} | {c[0] for l in levels for f in l for c in f}); number = {p: i for i, p in enumerate(used)}
-    if len(used) > 480:
+    if len(used) > how.get("points", 480):
         if less < 0.4: raise Unlike("too many points")
         doubts[:] = before; return original(cfg, version, doubts, less * 0.8)
 

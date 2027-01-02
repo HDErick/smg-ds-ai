@@ -40,7 +40,7 @@ static u8* g_file;
 static const Level* g_level;
 static s32 g_cut, g_cut_least, g_reach = 256;   // g_reach: how far objects are drawn, of 256
 static s32 g_only[3], g_only_reach;      // gx_only: in the units of the chunks, reach 0 = off
-static int g_fight;                      // 1: full detail up to 5000 units and nothing beyond 18000, as what goes on nearby needs the polygons; 2: only the latter
+static int g_fight;                      // 1: full detail up to 5000 units and nothing beyond 18000, as what goes on nearby needs the polygons; 2: only the latter; 3: a scene, where 30 pictures a second do
 static s32 g_fine = 256;                 // how far their rounder versions are used, of 256
 #ifndef REACH_LEAST
 #define REACH_LEAST 156          // 3200 units, the original range
@@ -68,7 +68,8 @@ const u32* fifo_strips(const u32* corners, const void* points, u32 strips);
 const u32* fifo_plain_strips(const u32* corners, const void* points, u32 strips);
 void fifo_triangles(const void* corners, u32 triangles, const void* points);
 void sum_points(const u32* links, u32 count, const void* points, void* out);
-#define POINTS_MOST 832           // also in tools/hires.py; 6.5 KB of the fast memory that the stack lies in too
+#define POINTS_MOST 1100          // also in tools/hires.py; 8.6 KB of the fast memory that the stack lies in too: it has 7 KB left and uses up to 3.7
+#define POSE_MOST 832             // of the game's own figures
 static DTCM_BSS u32 g_points[POINTS_MOST][2];     // of the figure being drawn: x | y << 16, z
 
 static void points_widen(const s16 (*from)[3], int n, u32 (*to)[2]) {
@@ -77,7 +78,7 @@ static void points_widen(const s16 (*from)[3], int n, u32 (*to)[2]) {
 
 // A pose in main memory: one that lies in the cartridge is copied
 static const s16 (*pose_near(const s16 (*pose)[3], int n))[3] {
-    static s16 copy[POINTS_MOST][3];
+    static s16 copy[POSE_MOST][3];
     if (!rom_is(pose)) return pose;
     rom_read(copy, pose, n * 6);
     return (const s16 (*)[3])copy;
@@ -356,8 +357,8 @@ void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], c
     m4x3 t = {{m[0] >> s, m[3] >> s, m[6] >> s, m[1] >> s, m[4] >> s, m[7] >> s, m[2] >> s, m[5] >> s, m[8] >> s,
                o[0] * 16 >> s, o[1] * 16 >> s, o[2] * 16 >> s}};
     glMultMatrix4x3(&t);
-    GFX_COLOR = in->alpha ? RGB15(24, 10, 31) : 0x7FFF;      // see-through: only Kamella's barrier, a purple glow
-    if (in->alpha) glPolyFmt(POLY_ALPHA(in->alpha) | POLY_CULL_BACK | POLY_ID(3) | POLY_FOG);
+    GFX_COLOR = in->alpha ? RGB15(18 + in->alpha * 3 / 4, 2 + in->alpha, 31) : 0x7FFF;      // see-through: only Kamella's barrier, a purple glow
+    if (in->alpha | in->faded) glPolyFmt(POLY_ALPHA(in->alpha | in->faded) | POLY_CULL_BACK | POLY_ID(3) | POLY_FOG);
     const void* c = mesh->groups + mesh->group_n;
     for (u32 i = 0; i < mesh->group_n; i++) {
         const Group* g = &mesh->groups[i];
@@ -374,7 +375,7 @@ void gx_figure(const DsMesh* in, const int16_t (*pose)[3], const int32_t m[9], c
         if (slot >= 0) { GFX_BEGIN = GL_TRIANGLES; fifo_triangles(c, g->count, points); }
         c = (const Corner*)c + g->count * 3;
     }
-    if (in->alpha) glPolyFmt(SOLID);
+    if (in->alpha | in->faded) glPolyFmt(SOLID);
     glPopMatrix(1);
 }
 
@@ -468,7 +469,7 @@ void gx_local_model(const char* name) {
 
 // --- rings of water -----------------------------------------------------------------------------------------------------
 static u16 g_ring_colours[4][16];
-static u32 g_ring_palette;
+static u32 g_ring_palette, g_sea, g_sea_opacity;           // g_sea: the format of the small picture, 0 = those of gx_ring_load
 static int g_ring_look;
 void gx_ring_load(bool there) {
     g_ring_at = there ? g_local_texels - RING_TEXELS : 0;
@@ -484,18 +485,32 @@ void gx_ring_load(bool there) {
     vramSetBankA(VRAM_A_TEXTURE_SLOT0); vramSetBankB(VRAM_B_TEXTURE_SLOT1);
     free(data);
 }
-void gx_ring_begin(const int32_t c[3]) {
+static void ring_place(const int32_t c[3]) {
     int s = g_shift;
-    g_ring_palette = 0;
+    glPushMatrix();
+    m4x3 t = {{0x20000 >> s, 0, 0, 0, 0x20000 >> s, 0, 0, 0, 0x20000 >> s, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    g_ring_look = -1;
+}
+void gx_sea_begin(const int32_t c[3], const uint8_t* picture, const uint16_t* colours, int opacity) {
+    int slot = texture_find((u32)picture, 4);
+    g_sea_opacity = opacity; g_ring_palette = 0; g_sea = 1;             // one colour until the picture is there
+    if (slot >= 0 && g_ramp_n < RAMPS) {
+        memset(g_ramp_look[g_ramp_n], 0xFF, 8);
+        rom_read(g_ramp[g_ramp_n], colours, 8);
+        g_ring_palette = RAMPS_AT + g_ramp_n++ * 64;
+        g_sea = (TEX_AT + slot * 1024) >> 3 | 3 << 16 | 4 << 20 | 4 << 23 | GL_RGB4 << 26;
+    }
+    ring_place(c);
+}
+void gx_ring_begin(const int32_t c[3]) {
+    g_ring_palette = g_sea = 0;
     if (g_ramp_n + 2 <= RAMPS) {
         memcpy(g_ramp[g_ramp_n], g_ring_colours, sizeof g_ring_colours);
         g_ring_palette = RAMPS_AT + g_ramp_n * 64;
         g_ramp_n += 2;
     }
-    glPushMatrix();
-    m4x3 t = {{0x20000 >> s, 0, 0, 0, 0x20000 >> s, 0, 0, 0, 0x20000 >> s, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
-    glMultMatrix4x3(&t);
-    g_ring_look = -1;
+    ring_place(c);
 }
 void gx_ring_look(int look) {
     if (look == g_ring_look) return;
@@ -503,6 +518,11 @@ void gx_ring_look(int look) {
     static const struct { u16 at; u8 wide, high, format; u32 poly; } looks[] = {      // at: in steps of 64
         {0, 5, 5, GL_RGB4, 23 << 16 | POLY_CULL_NONE | 2 << 24}, {0x100, 4, 4, GL_RGB16, 31 << 16 | POLY_CULL_BACK}, {0x180, 4, 2, GL_RGB16, 31 << 16 | POLY_CULL_FRONT},
         {0x1A0, 3, 3, GL_RGB16, 31 << 16 | POLY_CULL_NONE}, {0, 0, 0, 0, 31 << 16 | POLY_CULL_NONE}};
+    if (g_sea) {
+        glPolyFmt(POLY_ALPHA(g_sea_opacity) | POLY_CULL_NONE | POLY_ID(2) | POLY_FOG);
+        GFX_TEX_FORMAT = g_ring_palette ? g_sea : 0; GFX_PAL_FORMAT = g_ring_palette >> 3;
+        return;
+    }
     glPolyFmt(looks[look].poly | POLY_FOG);
     GFX_TEX_FORMAT = looks[look].format && g_ring_palette ? (g_ring_at + looks[look].at * 64) >> 3 | 3 << 16 | looks[look].wide << 20 | looks[look].high << 23 | (u32)looks[look].format << 26 : 0;
     GFX_PAL_FORMAT = (g_ring_palette + look % 4 * 32) >> (looks[look].format == GL_RGB4 ? 3 : 4);
@@ -515,7 +535,8 @@ void gx_ring_strip(const GxRingPoint* a, const GxRingPoint* b, int count, int t_
             const GxRingPoint* p = k ? b + i : a + i;
             int t = k ? t_b : t_a;
             GFX_COLOR = p->colour;
-            GFX_TEX_COORD = turned ? (u16)t | (u32)(u16)p->s << 16 : (u16)(g_ring_look == GX_RING_INSIDE ? p->s * 6 : p->s) | (u32)(u16)t << 16;
+            if (g_sea) GFX_TEX_COORD = (u16)(p->s >> 1) | (u32)(u16)(t >> 1) << 16;
+            else GFX_TEX_COORD = turned ? (u16)t | (u32)(u16)p->s << 16 : (u16)(g_ring_look == GX_RING_INSIDE ? p->s * 6 : p->s) | (u32)(u16)t << 16;
             glVertex3v16(p->at[0], p->at[1], p->at[2]);
         }
 }
@@ -666,8 +687,11 @@ static const void* model_place(const void* points, int point_n, int source_n, co
         s += 4 - less;
     }
     glPushMatrix();
-    m4x3 t = {{m[0] >> s, m[3] >> s, m[6] >> s, m[1] >> s, m[4] >> s, m[7] >> s, m[2] >> s, m[5] >> s, m[8] >> s,
+    int up = s < 0 ? -s : 0; s += up;               // small galaxies have no shift of their own, and the largest figures take five away
+#define TURNED(k) (m[k] * (1 << up) >> s)
+    m4x3 t = {{TURNED(0), TURNED(3), TURNED(6), TURNED(1), TURNED(4), TURNED(7), TURNED(2), TURNED(5), TURNED(8),
                o[0] * 16 >> g_shift, o[1] * 16 >> g_shift, o[2] * 16 >> g_shift}};
+#undef TURNED
     glMultMatrix4x3(&t);
     return points;
 }
@@ -879,7 +903,7 @@ void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
         if (known == RAMPS) return;
     }
     g_glow_size[0] = f->width; g_glow_size[1] = f->height;
-    int slot = texture_slot((u32)f->rgba | (f->additive ? TEX_LIGHT : TEX_GLOW));
+    int slot = f->ready ? texture_find((u32)f->rgba, 4) : texture_slot((u32)f->rgba | (f->additive ? TEX_LIGHT : TEX_GLOW));   // ready: 64 x 64, as the hardware has it
     if (slot < 0) return;
     u16* ramp = g_ramp[known];
     if (known == g_ramp_n) { memcpy(g_ramp_look[g_ramp_n++], look, 8); for (int i = 0; i < 32; i++) {
@@ -891,12 +915,13 @@ void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
         ramp[i] = RGB15(v[0], v[1], v[2]);
     } }
     glPushMatrix();
-    int s = g_shift;
-    m4x3 t = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    int s = g_shift, larger = 0, wide = f->ready;
+    while ((half_x + half_y) * 16 >> s > 32000) { half_x >>= 1; half_y >>= 1; larger++; }      // its corners would not fit into 16 bits
+    m4x3 t = {{4096 << larger, 0, 0, 0, 4096 << larger, 0, 0, 0, 4096 << larger, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
     glMultMatrix4x3(&t);
     glPolyFmt(POLY_ALPHA(f->alpha >> 3) | POLY_CULL_NONE | POLY_ID(8 + g_flame_n++ % 48) | POLY_FOG);
     GFX_COLOR = 0x7FFF;
-    GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | 2 << 20 | 2 << 23 | GL_RGB32_A3 << 26;
+    GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | (2 + wide) << 20 | (2 + wide) << 23 | GL_RGB32_A3 << 26;
     GFX_PAL_FORMAT = (RAMPS_AT + known * 64) >> 4;
     vec r = {g_right.x * half_x >> 8 >> s, g_right.y * half_x >> 8 >> s, g_right.z * half_x >> 8 >> s};
     vec u = {g_up.x * half_y >> 8 >> s, g_up.y * half_y >> 8 >> s, g_up.z * half_y >> 8 >> s};
@@ -904,20 +929,26 @@ void gx_flame(const DsFlame* f, const int32_t c[3], int half_x, int half_y) {
     static const s8 corner[4][2] = {{-1, 1}, {-1, -1}, {1, -1}, {1, 1}};
     for (int k = 0; k < 4; k++) {
         int a = corner[k][0], b = corner[k][1];
-        GFX_TEX_COORD = (a > 0 ? 512 : 0) | (b < 0 ? 512 : 0) << 16;
+        GFX_TEX_COORD = (a > 0 ? 512 << wide : 0) | (b < 0 ? 512 << wide : 0) << 16;
         glVertex3v16(r.x * a + u.x * b, r.y * a + u.y * b, r.z * a + u.z * b);
     }
     glPolyFmt(SOLID);
     glPopMatrix(1);
 }
 
-void gx_card(const uint8_t* picture, const uint16_t* colours, const int32_t c[3], int half, int cosine, int sine) {
+// Picture and colours of a card where the hardware has them: 0 if there is no room
+static bool card_look(const uint8_t* picture, const uint16_t* colours, int* slot, int* known) {
     u8 look[8] = {0, 0, 0, 0, 2, 0, 0, 1};             // the colours themselves are the mark
     u32 mark = (u32)colours; memcpy(look, &mark, 4);
-    int known = 0, slot = texture_find((u32)picture, 4);
-    while (known < g_ramp_n && memcmp(g_ramp_look[known], look, 8)) known++;
-    if (slot < 0 || known == RAMPS) return;
-    if (known == g_ramp_n) { memcpy(g_ramp_look[g_ramp_n++], look, 8); rom_read(g_ramp[known], colours, 64); }
+    *known = 0; *slot = texture_find((u32)picture, 4);
+    while (*known < g_ramp_n && memcmp(g_ramp_look[*known], look, 8)) ++*known;
+    if (*slot < 0 || *known == RAMPS) return false;
+    if (*known == g_ramp_n) { memcpy(g_ramp_look[g_ramp_n++], look, 8); rom_read(g_ramp[*known], colours, 64); }
+    return true;
+}
+void gx_card(const uint8_t* picture, const uint16_t* colours, const int32_t c[3], int half, int cosine, int sine) {
+    int slot, known;
+    if (!card_look(picture, colours, &slot, &known)) return;
     glPushMatrix();
     int s = g_shift, larger = 0;
     while (half * 24 >> s > 32000) { half >>= 1; larger++; }      // its corners would not fit into 16 bits
@@ -933,6 +964,28 @@ void gx_card(const uint8_t* picture, const uint16_t* colours, const int32_t c[3]
         int a = corner[k][0], b = corner[k][1], x = (a * cosine - b * sine) / 16 * half / 1024, y = (a * sine + b * cosine) / 16 * half / 1024;
         GFX_TEX_COORD = (a > 0 ? 1024 : 0) | (b < 0 ? 1024 : 0) << 16;
         glVertex3v16((g_right.x * x + g_up.x * y) >> 8 >> s, (g_right.y * x + g_up.y * y) >> 8 >> s, (g_right.z * x + g_up.z * y) >> 8 >> s);
+    }
+    glPolyFmt(SOLID);
+    glPopMatrix(1);
+}
+
+void gx_cloth(const uint8_t* picture, const uint16_t* colours, const int32_t c[3], const int16_t (*at)[3], const uint8_t* light, int wide, int high) {
+    int slot, known, s = g_shift;
+    if (!card_look(picture, colours, &slot, &known)) return;
+    glPushMatrix();
+    m4x3 t = {{4096, 0, 0, 0, 4096, 0, 0, 0, 4096, c[0] * 16 >> s, c[1] * 16 >> s, c[2] * 16 >> s}};
+    glMultMatrix4x3(&t);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(8 + g_flame_n++ % 48) | POLY_FOG);
+    GFX_TEX_FORMAT = (TEX_AT + slot * 1024) >> 3 | 3 << 20 | 3 << 23 | GL_RGB32_A3 << 26;
+    GFX_PAL_FORMAT = (RAMPS_AT + known * 64) >> 4;
+    for (int row = 0; row + 1 < high; row++) {
+        GFX_BEGIN = GL_QUAD_STRIP;
+        for (int k = 0; k < wide * 2; k++) {
+            int p = (row + (k & 1)) * wide + (k >> 1);
+            GFX_COLOR = light[p] * 0x421;
+            GFX_TEX_COORD = (k >> 1) * 1023 / (wide - 1) | ((row + (k & 1)) * 1023 / (high - 1)) << 16;
+            glVertex3v16(at[p][0] * 16 >> s, at[p][1] * 16 >> s, at[p][2] * 16 >> s);
+        }
     }
     glPolyFmt(SOLID);
     glPopMatrix(1);
@@ -966,7 +1019,7 @@ bool gx_stage_load(int index) {
         u8* to = part ? (u8*)VRAM_A : (u8*)VRAM_E;
         for (u32 left = part ? h.texel_bytes : h.palette_bytes; left;) {
             u32 n = left < sizeof pass ? left : sizeof pass;
-            snd_keep(); if (fread(pass, 1, n, f) != n) ds_die("short read in %s", path);
+            if (fread(pass, 1, n, f) != n) ds_die("short read in %s", path);
             DC_FlushRange(pass, sizeof pass);
             dmaCopyWords(3, pass, to, (n + 3) & ~3u);
             to += n; left -= n;
@@ -985,7 +1038,7 @@ ITCM_CODE __attribute__((target("arm"), optimize("O3"), noinline)) int gx_stage_
     const Chunk* first = (const Chunk*)(g_file + g_level->part[far].chunks);
     const Chunk *c = first, *end = first + g_level->chunk_n[far], *inside = first;
     int count = 0;
-    s32 cut = g_fight == 1 && g_cut > 5000 >> g_shift ? 5000 >> g_shift : g_cut, far_most = g_fight ? 18000 >> g_shift : 1 << 28;
+    s32 cut = g_fight == 1 && g_cut > 5000 >> g_shift ? 5000 >> g_shift : g_cut, far_most = g_fight == 1 || g_fight == 2 ? 18000 >> g_shift : 1 << 28;
     s32 only = g_only_reach, only_x = g_only[0], only_y = g_only[1], only_z = g_only[2];
     if (only) { if (far) return 0; cut = 1 << 24; }
     s32 fx = g_front.x >> 2, fy = g_front.y >> 2, fz = g_front.z >> 2, afx = abs(fx), afy = abs(fy), afz = abs(fz);
@@ -1148,9 +1201,9 @@ void gx_tune(uint32_t ticks) {
         if (g_cut > g_cut_least * 5 / 8) g_cut -= g_cut >> (over ? 2 : 5);
         else if (g_reach > REACH_LEAST) g_reach -= over ? 16 : 2;
         else if (g_fine > 0) g_fine -= over ? 24 : 4;
-    } else if (ticks > 460000) {
+    } else if (ticks > (g_fight == 3 ? 900000 : 460000)) {
         if (g_cut > g_cut_least) g_cut -= g_cut >> 5;
-    } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < 400000) {
+    } else if (g_stat_polys < 1760 && g_stat_verts < 5250 && ticks < (g_fight == 3 ? 850000 : 400000)) {
         if (g_fine < 256) g_fine += 4;
         else if (g_cut < g_cut_least) g_cut += g_cut >> 6;
         else {                             // quickly while there is plenty of room, as after a level change

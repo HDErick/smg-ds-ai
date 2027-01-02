@@ -1,6 +1,6 @@
 // Platforms of the new levels that move along a path, turn, or appear with a switch. tools/galaxy.py finds them on the disc.
 // Their paths are the level's rails; numbers at a path's points: speed, ticks to speed up, turn there (hundredths of a degree
-// per tick, degrees, axis), ticks to stay, 1 = turns on the way
+// per tick, degrees, axis), ticks to stay, 1 = turns on the way: from this point to the next, whatever its speed, only the sign counts
 #include <stdlib.h>
 #define PART_KEY 0x14000
 #define PART_OF_BOSS 100
@@ -9,17 +9,25 @@
 #define PART_FALLS 91                    // knocked out by a meteor, so many ticks after its switch went on
 #define PART_LAND 92                     // a land of sand that two switches send up and down
 #define LAND_SIGN 119                    // ticks that it shakes before
-#define PART_METEOR 70                   // ticks that the meteor is seen
-#define PART_LOST 100                    // ticks of falling until it is gone
+#define METEOR_SPEED(p) ((p)->wait == SHOT_FROM_SHIP ? 30 : 20)
+#define METEOR_RADIUS 90
+#define METEOR_ARC 1500                  // how high the airship shoots
+#define SHOT_FROM_SHIP 3                 // MovingPart.wait of a step: 0 to 2 are Bowser's places above the stairs of his Star Reactor
+#define SHOT_NONE 1                      // MovingPart.again of a step: no meteor comes, it only falls; SHOT_FAR and SHOT_NEAR: hit in Bowser's scene
+#define SHOT_FAR 2
+#define SHOT_NEAR 3
+#define SHOT_LEADS 15                    // ticks from the start of his animation until the meteor leaves his mouth
+#define FALL_FADES 116                   // ticks until a step that has sunk far enough is gone (Disappear, a quarter as fast)
 typedef struct {
     fx along;                            // where it is on its path
     int32_t turned;                      // hundredths of a degree
     int32_t left;                        // of a turn that a point of the path asked for
     int16_t stay, speed;
+    int8_t turns;                        // on the way to the next point: 1 or -1
     int16_t far;                         // ticks until it can be near Mario at the earliest
     int8_t way;
     uint8_t axis;
-    bool on, solid, over;
+    bool on, solid, over, leaves, runs;  // leaves: it has left the last point of its path; runs: it is heard
 } PartState;
 static PartState g_parts[PARTS_MOST] EWRAM_BSS;
 static bool g_parts_ready;
@@ -38,8 +46,16 @@ static EWRAM_BSS PartShape g_part_shapes[PART_SHAPES];
 static PartFace* g_part_faces;            // of all its shapes; NULL: no room
 static int g_part_shape_first, g_part_face_first;
 
+// Gravity that goes along with a platform (MapParts_ID of the areas on the disc). The level's own record of it is switched off
+static EWRAM_BSS struct { Gravity was, now; int16_t part, index; } g_riders[RIDERS_MOST];
+static int g_rider_count;
+static bool part_is_there(const MovingPart* p, const PartState* s);
+static v3 part_at(const MovingPart* p, const PartState* s);
+static void part_now(const MovingPart* p, const PartState* s, v3* at, v3* up, v3* front);
+
 static void moving_parts_reset(void){
     g_parts_ready = false;
+    g_rider_count = 0;
     free(g_part_faces);
     g_part_faces = NULL;
     for(int k = 0; k < PART_SLOTS; k++) g_part_slots[k].part = 0;
@@ -51,6 +67,74 @@ static int parts_here(int* first){
     return part_first[level + 1] - *first;
 }
 enum { LAND_TOP, LAND_SIGN_DOWN, LAND_DOWN, LAND_BOTTOM, LAND_SIGN_UP, LAND_UP };
+static void riders_start(int level){
+    const StageHeader* h = g_game.stage.header;
+    Gravity* volumes = (Gravity*)((uint8_t*)h + h->gravities);               // stage_pin has put them in RAM
+    uint8_t mission = gravity_scenario_bit();
+    for(unsigned r = 0; r < sizeof part_riders / sizeof *part_riders && g_rider_count < RIDERS_MOST; r++){
+        PartRider row = part_riders[r];
+        if(row.level != level || !(moving_parts[part_first[level] + row.part].missions & mission)) continue;
+        for(unsigned i = 0; i < h->gravity_count; i++){
+            Gravity* g = &volumes[i];
+            if(!(g->scenarios & mission) || g->kind == GRAV_WIRE || fx_abs(g->centre[0] - FX(row.at[0])) > FX(3) || fx_abs(g->centre[1] - FX(row.at[1])) > FX(3) || fx_abs(g->centre[2] - FX(row.at[2])) > FX(3)) continue;
+            g_riders[g_rider_count].was = g_riders[g_rider_count].now = *g;
+            g_riders[g_rider_count].part = row.part;
+            g_riders[g_rider_count++].index = (int16_t)i;
+            g->scenarios = 0;
+            break;
+        }
+    }
+}
+static void riders_gravity(v3 p, GravitySample* s){             // after gravity_sample has asked the gravities that stay where they are
+    const StageHeader* h = g_game.stage.header;
+    const Gravity* volumes = (const Gravity*)((const uint8_t*)h + h->gravities);
+    int priority = s->index >= 0 ? volumes[s->index].priority : INT16_MIN;
+    for(int r = 0; r < g_rider_count; r++){
+        const Gravity* g = &g_riders[r].now;
+        if(g->priority < priority || !part_is_there(&g_part_rows[g_riders[r].part], &g_parts[g_riders[r].part])) continue;
+        if((g->switch_a >= 0 && !switch_on(g->switch_a)) || (g->switch_b >= 0 && switch_on(g->switch_b)) ||
+           (g->switch_appear >= 0 && !switch_on(g->switch_appear)) || (g->switch_sleep >= 0 && !switch_on(g->switch_sleep))) continue;
+        v3 up;
+        fx d;
+        if(!gravity_volume_eval(h, g, p, &up, &d) || (g->priority == priority && d - g->distant >= s->distance)) continue;
+        priority = g->priority;
+        *s = (GravitySample){up, d - g->distant, g_riders[r].index};
+    }
+}
+static v3 rider_turned(const MoverFrame* was, const MoverFrame* now, const int16_t* n){
+    v3 v = v3_from_i16(n);
+    return v3_add(v3_add(v3_scale14(now->x, v3_dot14(v, was->x)), v3_scale14(now->y, v3_dot14(v, was->y))), v3_scale14(now->z, v3_dot14(v, was->z)));
+}
+static void riders_tick(int part){
+    for(int r = 0; r < g_rider_count; r++){
+        if(g_riders[r].part != part) continue;
+        const MovingPart* p = &g_part_rows[part];
+        const Gravity* was = &g_riders[r].was;
+        Gravity* now = &g_riders[r].now;
+        v3 at, up, front;
+        part_now(p, &g_parts[part], &at, &up, &front);
+        MoverFrame a = mover_frame_of(V3(p->pos[0], p->pos[1], p->pos[2]), v3_from_i16(p->up), v3_from_i16(p->front), N14_ONE), b = mover_frame_of(at, up, front, N14_ONE);
+        v3 c = mover_offset_world(&b, mover_offset_local(&a, V3(was->centre[0], was->centre[1], was->centre[2])));
+        now->centre[0] = c.x; now->centre[1] = c.y; now->centre[2] = c.z;
+        now->bound = -1;                                       // belongs to how it lay before
+        for(int k = 0; k < 4; k++){
+            v3 n = rider_turned(&a, &b, k < 3 ? was->axis[k] : was->ref_side);
+            int16_t* to = k < 3 ? now->axis[k] : now->ref_side;
+            to[0] = (int16_t)n.x; to[1] = (int16_t)n.y; to[2] = (int16_t)n.z;
+        }
+    }
+}
+// What is heard of a platform on its path (StageEffectDataTable in Petari): it sets off, goes, stops
+static const int16_t part_sounds[][3] = {
+    {SE_OJ_KOOPA_F_LIFT_ST, SE_OJ_LV_KOOPA_F_LIFT_MV, SE_OJ_KOOPA_F_LIFT_ED}, {SE_OJ_KOOPA_F_R_LIFT_ST, SE_OJ_LV_KOOPA_F_R_LIFT_MV, SE_OJ_KOOPA_F_R_LIFT_ED},
+};
+static void part_heard(const MovingPart* p, PartState* s, bool runs){
+    const int16_t* sound = part_sounds[p->sound - 1];
+    v3 at = part_at(p, s);
+    if(runs) sound_hold(sound[1], at, 256, 128);
+    if(runs != s->runs) sound_play(sound[runs ? 0 : 2], at);
+    s->runs = runs;
+}
 static void parts_start(int first, int count){
     memset(g_parts, 0, sizeof g_parts);
     g_parts_ready = true;
@@ -71,6 +155,7 @@ static void parts_start(int first, int count){
         s->way = 1;
         s->axis = p->axis;
         s->speed = p->turn;
+        if(p->axis == PART_FALLS) s->speed = 0;
         if(p->axis == PART_LAND){ s->axis = p->second >= 0 ? LAND_TOP : LAND_BOTTOM; continue; }
         if(p->rail < 0) continue;
         v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
@@ -91,6 +176,39 @@ static v3 part_at(const MovingPart* p, const PartState* s){
     v3 at = V3(p->pos[0], p->pos[1], p->pos[2]);
     if(p->axis == PART_SINKS || p->axis == PART_FALLS || p->axis == PART_LAND) return v3_sub(at, v3_scale14(v3_from_i16(p->up), s->along));
     return p->rail >= 0 ? rail_position_at(p->rail, s->along) : at;
+}
+// Where the meteors come from ("GeneralPos" on the disc): Bowser's mouth at his three places, the airship, and his mouth at two moments of his scene
+static const v3 meteor_starts[] = {{-2295, -7576, 859}, {-1029, -7014, 859}, {-736, -5353, 859}, {-61922, 130020, 36189}, {-2333, -7507, 835}, {-2234, -7522, 774}};
+static v3 meteor_start(const MovingPart* p){ return meteor_starts[p->wait == 0 && p->again >= SHOT_FAR ? p->again + 2 : p->wait & 3]; }
+static int meteor_flight(const MovingPart* p){                // ticks to this step of the stairs, all of which it is on its way
+    if(p->again == SHOT_NONE) return 0;
+    return fx_clamp((v3_length_exact(v3_sub(meteor_start(p), V3(p->pos[0], p->pos[1], p->pos[2]))) - METEOR_RADIUS) / METEOR_SPEED(p), 1, fx_max(p->stop - 1, 1));
+}
+// A step that was hit (KoopaBattleMapStair in Petari): it shakes for p->turn ticks, sinks for p->angle ticks, 0.03 faster in each until it does 1.5, then fades.
+// Mario can stand on it all the time
+static fx fall_sunk(int ticks){ return ticks <= 0 ? 0 : ticks <= 50 ? FX(3) * ticks * (ticks + 1) / 200 : FX(38) + FX(3) * (ticks - 50) / 2; }
+static bool fall_by_bowser(const MovingPart* p){ return p->wait != SHOT_FROM_SHIP; }
+static void fall_shoot(const MovingPart* p, PartState* s){     // s->speed: the tick in which the meteor left, 0 = none did
+    if(s->left >= p->stop - 1) return;                         // too late: it breaks without one
+    s->speed = (int16_t)fx_max(s->left, 1);
+    sound_play(SE_OJ_KOOPA_FIRE_SHOT, part_at(p, s));
+}
+static void fall_tick(const MovingPart* p, PartState* s){
+    int hit = ++s->left - p->stop, sinks = hit - p->turn, fades = sinks - p->angle, flight = s->speed;
+    v3 here = part_at(p, s);
+    if(!fall_by_bowser(p) && p->again != SHOT_NONE && hit == -meteor_flight(p)) fall_shoot(p, s);
+    if(!hit){
+        sound_play(SE_OJ_STAIR_BREAK_START, here);
+        if(flight){ sound_play(SE_OJ_KOOPA_FIRE_EXPLODE, here); if(s->solid) camera_shake(1); }
+    }
+    if(!fades) sound_play(SE_OJ_STAIR_BREAK_END, here);
+    s->along = fall_sunk(sinks);
+    s->over = fades > FALL_FADES;
+}
+static v3 fall_shake(const MovingPart* p, const PartState* s, v3 up, v3 front){       // from side to side and up and down, 10 units in 6 ticks and back (WaitFall)
+    int hit = s->left - p->stop, t = hit % 12;
+    if(hit < 0 || hit >= p->turn) return V3(0, 0, 0);
+    return v3_scale14(v3_add(v3_cross14(up, front), up), FX(10) * (t < 6 ? t : 12 - t) / 6);
 }
 static bool part_is_there(const MovingPart* p, const PartState* s){
     if(p->axis >= PART_OF_BOSS) return megaleg_part_there(p->axis - PART_OF_BOSS);
@@ -149,13 +267,11 @@ static bool part_travel(const MovingPart* p, PartState* s){   // true: it went b
     int rail = p->rail, n = rail_point_count(rail);
     const StageRail* r = rail_get(rail);
     if(s->stay > 0){ s->stay--; return false; }
-    bool along_the_way = false;
-    if(s->left > 0){
+    if(s->left > 0 && !s->turns){                             // it stays at a point and turns there
         int step = fx_min(fx_abs(s->speed), s->left);
         s->turned = (s->turned + (s->speed < 0 ? -step : step)) % 36000;
         s->left -= step;
-        along_the_way = s->on;
-        if(!along_the_way) return false;
+        return false;
     }
     int parts = r->closed ? n : n - 1, at = 0;                // the points before and after it
     if(parts <= 0) return false;
@@ -165,16 +281,28 @@ static bool part_travel(const MovingPart* p, PartState* s){   // true: it went b
     fx lo = rail_point_coord(rail, at), hi = at + 1 >= parts ? r->length : rail_point_coord(rail, at + 1), goal = s->way > 0 ? hi : lo;
     fx speed = from[0] > 0 ? (from[7] == 1 ? fx_max((hi - lo) / from[0], 1) : FX(from[0])) : 0;
     if(!speed) return false;
+    if(!s->leaves){                                           // off to the next point, from the start of its path too
+        s->leaves = true;
+        s->turns = from[6] == 1 && from[2] && from[3] > 0 ? from[2] < 0 ? -1 : 1 : 0;
+        if(s->turns){ s->left = from[3] * 100; s->axis = (uint8_t)fx_clamp(from[4], 0, 2); }
+    }
+    if(s->turns && s->left > 0){                              // it has turned when it is there (rotateBetweenPoints)
+        int step = s->left / fx_max((fx_abs(goal - s->along) + speed - 1) / speed, 1);
+        s->turned = (s->turned + s->turns * step) % 36000;
+        s->left -= step;
+    }
     if(fx_abs(goal - s->along) > speed){ s->along += s->way * speed; return false; }
     s->along = goal;
+    s->leaves = false;
+    s->turns = 0;
+    s->left = 0;
     int point = s->way > 0 ? (at + 1) % n : at;
     const int16_t* here = rail_point_args(rail, point);
     if(here[5] > 0) s->stay = here[5];
-    if(here[2] != 0 && here[2] != -1 && here[3] > 0){
+    if(here[6] != 1 && here[2] != 0 && here[2] != -1 && here[3] > 0){
         s->speed = here[2];
         s->left = here[3] * 100;
         s->axis = (uint8_t)fx_clamp(here[4], 0, 2);
-        s->on = here[6] == 1;
     }
     if(s->way > 0 ? goal >= r->length : goal <= 0){
         int then = r->args[1] < 0 ? 1 : r->args[1];
@@ -247,8 +375,10 @@ static v3 land_moved(v3 at){                                  // how far the lan
 static void moving_parts_tick(void){
     int first = 0, count = parts_here(&first);
     if(!count) return;
-    if(!g_parts_ready) parts_start(first, count);
-    v3 mario = g_game.player.figure.position;
+    if(!g_parts_ready){ parts_start(first, count); riders_start(g_game.stage_index - PART_STAGE_FIRST); }
+    v3 mario = g_game.player.figure.position, breaks_at = mario;
+    bool breaks = false;
+    uint64_t breaks_far = 0;
     for(int i = 0; i < count; i++){
         const MovingPart* p = &g_part_rows[i];
         PartState* s = &g_parts[i];
@@ -261,18 +391,23 @@ static void moving_parts_tick(void){
         } else if(p->axis == PART_LAND){
             if(there && g_game.scene == SCENE_PLAY) land_tick(p, s);
         } else if(p->axis == PART_FALLS){
-            if(there && g_game.scene == SCENE_PLAY && switch_on(p->start)){
-                int fallen = ++s->left - p->stop;
-                if(!fallen && s->solid){ audio_play_effect(SFX_ROCK_BREAK, 3); camera_shake(1); }
-                if(fallen > 12) s->along += FX(1) * (fallen - 12) / 3;
-                s->over = fallen > PART_LOST;
+            if(there && g_game.scene == SCENE_PLAY && switch_on(p->start) && (scene_on() ? fall_by_bowser(p) && s->speed : !fall_by_bowser(p) || bowser_shoots())){
+                fall_tick(p, s);
+                if(s->left >= p->stop && s->left < p->stop + p->turn + p->angle){          // of all that break only the nearest is heard
+                    v3 here = part_at(p, s);
+                    uint64_t far = v3_length_squared64(v3_sub(here, mario));
+                    if(!breaks || far < breaks_far){ breaks = true; breaks_far = far; breaks_at = here; }
+                }
             }
         } else if(there && g_game.scene == SCENE_PLAY && (p->start < 0 || switch_on(p->start))){
             int set = p->wait == 1 && !s->over && s->solid ? part_set(i) : -1;
             bool moves = p->wait != 1 || (set >= 0 && mover_carries_mario(set)) || (p->rail >= 0 && s->along > 0);
             if(moves && p->turn) part_turn(p, s);
+            fx was = s->along;
             if(moves && p->rail >= 0) jumped = part_travel(p, s);
+            if(p->sound) part_heard(p, s, s->along != was);
         }
+        if(g_rider_count) riders_tick(i);
         if(!shape->count) continue;
         if(jumped) s->far = 0;
         if(s->far > 0){ s->far--; continue; }
@@ -326,6 +461,32 @@ static void moving_parts_tick(void){
         s->solid = true;
         if(p->axis >= PART_OF_BOSS && mover_carries_mario(set)) megaleg_ridden();
     }
+    if(breaks) sound_hold(SE_OJ_LV_STAIR_BREAK, breaks_at, 256, 128);
+}
+static bool parts_attacked(void){         // the first shot at the stairs is due
+    int first = 0, count = parts_here(&first);
+    for(int i = 0; g_parts_ready && i < count; i++) if(g_part_rows[i].axis == PART_FALLS && switch_on(g_part_rows[i].start)) return true;
+    return false;
+}
+// Bowser's shots. The step that he has to aim at in this tick, -1: none. left: whether his place there has more to do
+static int fall_aims(const MovingPart* p){ return fx_max(p->stop - meteor_flight(p) - SHOT_LEADS, 1); }
+static int parts_aimed(int place, bool* left){
+    int first = 0, count = parts_here(&first), aimed = -1;
+    *left = false;
+    for(int i = 0; g_parts_ready && i < count; i++){
+        const MovingPart* p = &g_part_rows[i];
+        if(p->axis != PART_FALLS || !fall_by_bowser(p) || p->again == SHOT_NONE || g_parts[i].speed || !part_is_there(p, &g_parts[i])) continue;
+        int aims = fall_aims(p), now = g_parts[i].left;
+        if(now == aims) aimed = i;
+        if(p->again == 0 && p->wait == place && now < aims) *left = true;
+    }
+    return aimed;
+}
+static int part_place(int i){ return g_part_rows[i].wait; }
+static void part_shoot(int i){ fall_shoot(&g_part_rows[i], &g_parts[i]); }
+static void parts_shoot_scene(int which){                      // SHOT_FAR or SHOT_NEAR
+    int first = 0, count = parts_here(&first);
+    for(int i = 0; g_parts_ready && i < count; i++) if(g_part_rows[i].axis == PART_FALLS && g_part_rows[i].again == which && !g_parts[i].speed) part_shoot(i);
 }
 static void moving_parts_figures(const CameraView* view){
     int first = 0, count = parts_here(&first);
@@ -338,21 +499,24 @@ static void moving_parts_figures(const CameraView* view){
         v3 at = part_at(p, s), up, front;
         v3 d = v3_sub(at, g_game.camera.position);
         int left = p->axis == PART_FALLS && s->left > 0 && !pass ? p->stop - s->left : -1;
-        if(left >= 0 && left < PART_METEOR){                  // comes from where Mario is climbing to, a little from the side
-            v3 top = v3_from_i16(p->up), ahead = v3_from_i16(p->front), side = v3_cross14(top, ahead);
-            if(fx_abs(v3_dot14(side, g_game.camera.front)) > fx_abs(v3_dot14(ahead, g_game.camera.front))){ v3 swap = ahead; ahead = side; side = swap; }
-            if(v3_dot14(ahead, g_game.camera.front) < 0) ahead = v3_neg(ahead);
-            v3 from = v3_direction14(v3_add(v3_add(ahead, v3_scale14(side, 12000)), v3_scale14(top, 6000)), top);
-            v3 spot = v3_add(at, v3_scale14(from, FX(70) * left));
+        int flight = left > 0 && s->speed ? p->stop - s->speed : 0;
+        if(flight && left < flight){                       // shot in an arc from the airship above the stairs, or straight by Bowser
+            v3 top = v3_from_i16(p->up), way = v3_sub(meteor_start(p), at);
+            int32_t rest = (left << 14) / flight;
+            v3 spot = v3_add(v3_add(at, v3_scale14(way, rest)), v3_scale14(top, p->wait == SHOT_FROM_SHIP ? mul14(mul14(rest, N14_ONE - rest), FX(4 * METEOR_ARC)) : 0));
+            v3 from = v3_direction14(way, top);
             Figure* m = view_sphere_visible(view, spot, FX(150)) ? extra_figure(figure_meteor, spot, top, v3_neg(from)) : NULL;
-            if(m){ extra_figure_show(m); fire_at(FIRE_METEOR, spot, v3_scale14(from, -V16(70)), top, v3_neg(from), 64); }
+            if(m){ extra_figure_show(m); fire_at(FIRE_METEOR, spot, v3_scale14(from, -V16(METEOR_SPEED(p))), top, v3_neg(from), 64); }
         }
         fx away = fx_max(fx_max(fx_abs(d.x), fx_abs(d.y)), fx_abs(d.z)) - FX(shape->reach);
         if((away < FX(4000)) != (pass == 0) || away > FX(14000) || !view_sphere_visible(view, at, FX(shape->reach))) continue;
         part_now(p, s, &at, &up, &front);
         if(p->axis == PART_LAND && (s->axis == LAND_SIGN_DOWN || s->axis == LAND_SIGN_UP)) at = v3_add(at, v3_scale14(up, s->left & 2 ? FX(7) : -FX(7)));
+        int fades = p->axis == PART_FALLS ? s->left - p->stop - p->turn - p->angle : 0;
+        if(p->axis == PART_FALLS) at = v3_add(at, fall_shake(p, s, up, front));
         Figure* f = extra_figure(shape->figure, at, up, front);
         if(!f) return;
+        if(fades > 0) g_extras_faded[f - g_extras] = (uint8_t)fx_clamp(30 - 30 * fades / FALL_FADES, 1, 30);
         f->scale = V3(64 * shape->size, 64 * shape->size, 64 * shape->size);
         extra_figure_show(f);
     }

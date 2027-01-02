@@ -44,9 +44,9 @@ def one(job):
 def main():
     root, out, disc, tool = sys.argv[1:5]; folder = os.path.join(out, "effects"); os.makedirs(folder, exist_ok=True)
     asked = json.load(open(os.path.join(root, "ds", "sounds.json"))); names = {n: int(v, 16) for n, v in asked["sounds"].items()}
-    import bosses
+    import bosses, scenes
     from common import Dump
-    dump = Dump(disc); heard = {f: cues(dump, f, bosses.BOSSES[f]["model"], bosses.BOSSES[f]["clips"]) for f in asked["cues"]}
+    dump = Dump(disc); figures = {**scenes.figures(), **bosses.BOSSES}; heard = {f: cues(dump, f, figures[f]["model"], figures[f]["clips"]) for f in asked["cues"]}
     lasting = {sid for n, sid in names.items() if "_LV_" in n} 
     numbers = sorted(set(names.values()) | {c[3] for l in heard.values() for c in l}); kept = os.path.join(folder, "loud.json"); tag = [os.path.getmtime(__file__)]
     known = json.load(open(kept)) if os.path.exists(kept) else {}

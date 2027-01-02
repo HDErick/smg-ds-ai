@@ -109,8 +109,8 @@ static void stage_load_model(const StageHeader* header){
     static const struct { const void* figure; const char* name; int type; } models[] = {
         {figure_rosetta, "rosetta", OBJ_ROSETTA}, {figure_dinopackun, "dinopackun", OBJ_DINOPACKUN}, {figure_otaking, "otaking", OBJ_OTAKING},
         {figure_stinkbugparent, "stinkbugparent", OBJ_STINKBUGPARENT}, {figure_bossstinkbug, "bossstinkbug", OBJ_BOSSSTINKBUG},
-        {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_bosskameck, "bosskameck", OBJ_BOSSKAMECK2},
-        {figure_bowser, "bowser", OBJ_BOWSER}, {figure_bowserjr, "bowserjr", OBJ_BOWSERJR}, {figure_surfray, "surfray", OBJ_SURFRAY},
+        {figure_icemerameraking, "icemerameraking", OBJ_ICEKING}, {figure_dodoryu, "dodoryu", OBJ_DODORYU}, {figure_kamella, "kamella", OBJ_BOSSKAMECK2}, {figure_tarantox, "tarantox", OBJ_TARANTOX},
+        {figure_bowser, "bowser", OBJ_BOWSER}, {figure_bowserjr, "bowserjr", OBJ_BOWSERJR}, {figure_surfray, "surfray", OBJ_SURFRAY}, {figure_kingfin, "kingfin", OBJ_KINGFIN},
         {figure_marioboo, "marioboo", OBJ_BOOMUSHROOM}, {figure_mariospring, "mariospring", OBJ_SPRINGMUSHROOM}};
     const StageObject* objects = (const StageObject*)((const uint8_t*)header + header->objects);
     bool ring = false;
@@ -126,6 +126,7 @@ static void stage_load_model(const StageHeader* header){
             }
 }
 
+static CollisionTriangle* g_icestep_triangles;
 static void stage_load_blob(Stage* stage, const uint8_t* blob){
     level_free_all();
     gx_local_model(g_local_figure = NULL);
@@ -157,6 +158,7 @@ static void stage_load_blob(Stage* stage, const uint8_t* blob){
     memset(g_gravity_cache, 0, sizeof g_gravity_cache);   // keyed by header address, which can come back
     collision_load(header);
     stage_load_model(header);
+    g_icestep_triangles = level_has(LEVEL_ICE_STEPS) ? level_alloc(ICESTEP_SLOTS * ICESTEP_PRISMS * sizeof(CollisionTriangle)) : NULL;
 }
 
 static void stage_load_far(int index){

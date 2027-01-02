@@ -51,7 +51,8 @@ def kinds(root):
 MOVING = {n: "0x%08X" % jhash(n) for n in ("MoveConditionType", "RotateSpeed", "RotateAngle", "RotateAxis", "RotateAccelType", "RotateStopTime", "RotateType")}
 STAYS = {"ElectricRail", "ElectricBall", "JumpHole", "CoconutTree", "WanwanRollingMini", "SeesawMoveNutB", "OceanSmallTurtle",
          "AsteroidBlockRotateStepA", "InvisibleWall10x10", "InvisibleWall10x20"}      # with a rail or a turn that means something else
-FALLS = {"KoopaBattleMapStair", "KoopaBattleMapStairBig"}      # knocked out by a meteor, args[0] ticks after its SW_A goes on
+LOOKS = {"KoopaBattleMapStairTurnAppear": "KoopaBattleMapStairTurn"}         # objects with the model of another one; this one waits for its switch
+FALLS = {"KoopaBattleMapStair", "KoopaBattleMapStairBig", "KoopaBattleMapStairTurn"}      # knocked out by a meteor, args[0] ticks after its SW_A goes on
 SINKS = {"FloaterOtakingFloaterA"}                         # goes down under Mario, until its SW_A is on
 LANDS = {"DesertMovingLand", "DesertMovingLandSmall"}       # go up and down with two switches, args[0] units in args[1] and args[2] ticks
 HALVES = {"BeamGoRoundPlanet": ("move.kcl", (1, 15))}           # ground that hangs on joints of the model: move1 and move2 carry half the planet each
@@ -76,7 +77,8 @@ def moves(level, o):
         far, down, up = (v if v > 0 else d for v, d in zip(o["args"], (2000, 720, 720))); sw = o.get("switches") or {}; key = lambda k: switch_key(level.lines.zone_of(o), sw[k]) if k in sw else -1
         return {"rail": -1, "wait": 0, "turn": down, "angle": far, "axis": 92, "stop": up, "again": 0, "appear": key("SW_APPEAR"), "start": key("SW_B"), "second": key("SW_A")}
     if o["name"] in FALLS and "SW_A" in (o.get("switches") or {}):
-        return {"rail": -1, "wait": 0, "turn": 0, "angle": 0, "axis": 91, "stop": max(o["args"][0], 0), "again": 0, "appear": -1, "start": switch_key(level.lines.zone_of(o), o["switches"]["SW_A"])}
+        hit, shooter, kind, shakes, sinks = (v if v >= 0 else d for v, d in zip(o["args"], (300, 3, 0, 60, 240)))      # shooter: Bowser's first, second, third place; 3: the airship. kind 1: no meteor
+        return {"rail": -1, "wait": shooter, "turn": shakes, "angle": sinks, "axis": 91, "stop": hit, "again": kind, "appear": -1, "start": switch_key(level.lines.zone_of(o), o["switches"]["SW_A"])}
     get = lambda n, default: next((v for v in (o["fields"].get(MOVING[n]), o["fields"].get(n)) if v not in (None, -1)), default)
     rail, condition, turn = rail_of(level, o), get("MoveConditionType", 0), get("RotateSpeed", 0); sw = o.get("switches") or {}
     if rail and not any(p["args"][0] > 0 for p in rail["points"]): rail = None
@@ -130,7 +132,7 @@ def single_coins(data):
 class Shelf:
     """Models by name, whatever the case of their letters on the disc"""
     def __init__(self, disc):
-        self.dump, self.known = Dump(disc), {}
+        self.disc, self.dump, self.known = disc, Dump(disc), {}
         self.names = {f.lower(): f for f in os.listdir(os.path.join(disc, "ObjectData"))}
 
     def file(self, name): return self.names.get(name.lower() + ".arc")
@@ -322,6 +324,9 @@ def open_ways(objects, known):
 BRINGS = {"\u30c7\u30a3\u30ce\u30d1\u30c3\u30af\u30f3Vs2", "\u30dc\u30b9\u30d9\u30fc\u30b4\u30de\u30f3", "\u30c1\u30b3\u96c6\u3081", "\u30af\u30ea\u30dc\u30fc\u5168\u6ec5\u30c1\u30a7\u30c3\u30ab\u30fc", "\u58ca\u308c\u308b\u7c60[\u56de\u8ee2\u30bf\u30a4\u30d7]",        # the Lumas, the Goombas, the turning cage
           "\u30af\u30ea\u30b9\u30bf\u30eb\u30b1\u30fc\u30b8[\u5927]", "\u97f3\u7b26\u306e\u5996\u7cbe", "\u30d5\u30ea\u30c3\u30d7\u30d1\u30cd\u30eb\u76e3\u8996\u8005",
           "\uff11\uff10\uff10\u679a\u30b3\u30a4\u30f3", "\u30aa\u30bf\u30ad\u30f3\u30b0",
+          "\u30dc\u30b9\u30ab\u30e1\u30c3\u30af", "\u30c8\u30a5\u30fc\u30e0\u30b9\u30d1\u30a4\u30c0\u30fc",       # Kamella, Tarantox
+          "\u30b4\u30df\u7ba1\u7406\u4eba",              # the robot with the rubbish
+          "\u30b9\u30ab\u30eb\u30b7\u30e3\u30fc\u30af", "\u30a6\u30a9\u30fc\u30bf\u30fc\u30d0\u30ba\u30fc\u30ab", "\u30a8\u30ec\u30af\u30c8\u30ea\u30c3\u30af\u30d0\u30ba\u30fc\u30ab",       # Kingfin, the gunner under glass twice
           # Megaleg, Bowser, Bowser Jr.'s airship, Bowser twice more
           "\u4e09\u811a\u30dc\u30b9", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff11\uff09", "\u30af\u30c3\u30d1\uff2a\uff52\u30b7\u30c3\u30d7", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff12\uff09", "\u30af\u30c3\u30d1\u5927\u738b\uff08\uff36\uff33\uff13\uff09"}
 
@@ -357,10 +362,15 @@ class Level:
             if o["name"].startswith("TreasureBox"):                                                 # what is in a chest (finds.c)
                 inside = [i for i, n in enumerate(("Empty", "Coin", "OneUp", "LifeUp", "BlueChip", "YellowChip", "AirBubble")) if o["name"].endswith(n)]
                 o["args"] = [*(list(o["args"]) + [-1] * 8)[:7], inside[0] if inside else 0]
+            if o["name"] == "BossKameck":                                                            # Kamella: the paths of her three rounds, and of the two who help her in the last
+                mine = [c for c in self.data["objects"] if c["fields"].get("ParentID", -1) >= 0 and c["zone_placement"] == o["zone_placement"] and c.get("rail") is not None]
+                ways = [c["rail"] for c in sorted((c for c in mine if c["name"] == "BossKameckMoveRail"), key=lambda c: c["args"][0])]; help = [c["rail"] for c in mine if c["name"] == "ChildKameck"]
+                o["args"] = [o["args"][0], *(ways + [-1] * 3)[:3], *(help + [-1] * 2)[:2], -1, -1]
             if o["name"] == "ChildKuribo": o["args"] = [*(list(o["args"]) + [-1] * 8)[:7], 77]         # one of those that all have to go
             if o["name"] == "CoinReplica": o["name"] = "Coin"; o["switches"] = {"SW_APPEAR": v for k, v in (o.get("switches") or {}).items() if k == "SW_A"}      # out of a cage
             for key in (o["name"], "%s@%s" % (o["name"], o["zone"])):
                 if key in choice.get("move", {}): self.move(o, choice["move"][key])
+        for o in self.data["objects"]: o["name"] = LOOKS.get(o["name"], o["name"])
         self.add_places(); self.add_ways(); self.mark_balls()
         single_coins(self.data); self.opened = open_ways(self.data["objects"], known); self.early = early_stars(self.data["scenarios"], choice.get("brings", ())); self.lines = GalaxyLines(self.data, self.source, known)
         self.ground, self.skies, self.missing = sort_objects(self.shelf, self.data["objects"], known, choice)
@@ -374,7 +384,7 @@ class Level:
             how = moves(self, o)
             if how and o["name"] not in LANDS and (len(self.collision(o["name"])) > PART_SOLID or self.reach(o) > PART_RADIUS): how = None
             self.movers.append((o, how)) if how else stays.append(o)
-        self.ground = stays; self.every = scen_mask([s["no"] for s in self.data["scenarios"]])
+        self.ground = one_of_each(stays); self.every = scen_mask([s["no"] for s in self.data["scenarios"]])
         self.surfaces, self.models = [], {}
         self.share_bits()
 
@@ -389,9 +399,10 @@ class Level:
         self.data["objects"].append(o); return o
 
     def add_places(self):
-        """Planets that the original only brings out for a fight: [model, middle, how far its gravity reaches]"""
-        for name, at, reach in self.choice.get("places", ()):
-            self.add_object(name, at); self.add_object("GlobalPointGravity", at, fields={"Range": float(reach), "Distant": 0.0, "Priority": 9, "Inverse": -1, "Power": "Normal", "Gravity_type": "Normal"})
+        """Planets that the original only brings out for a fight: [model, middle, how far its gravity reaches, missions]"""
+        for name, at, reach, *missions in self.choice.get("places", ()):
+            o = self.add_object(name, at); o["scenarios"] = missions[0] if missions else o["scenarios"]
+            if reach: self.add_object("GlobalPointGravity", at, fields={"Range": float(reach), "Distant": 0.0, "Priority": 9, "Inverse": -1, "Power": "Normal", "Gravity_type": "Normal"})
 
     def add_ways(self):
         """Sling stars of our own, where a ride that the engine does not have was the only way on: [from, highest point, to, ticks],
@@ -475,6 +486,7 @@ class Level:
         numbers = {}; normals = figures_j3d.Model(data).arrays.get(10) if self.choice.get("mirror") else None
         for shape in model.shapes:
             if shape["material"] is None or shape["material"] in self.choice.get("bare", {}).get(name, ()): continue      # layers of a model to leave out
+            raised = self.choice.get("raised", {}).get(name, {}).get(str(shape["material"]), 0)          # a pattern in the very plane of what it lies on, which would flicker
             surface = surfaces[shape["material"]]; surface.name = model.materials[shape["material"]]["name"]
             if shape["material"] not in numbers:
                 numbers[shape["material"]] = len(self.surfaces); self.surfaces.append(["%s_%d" % (name.lower(), shape["material"]), surface])
@@ -489,9 +501,12 @@ class Level:
                     n = normals[att[10]]; uv = 0.5 + 0.48 * n[0], 0.5 - 0.48 * (0.7 * n[1] - 0.7 * n[2])
                 if array: uv = [x / (2 if surface.maps[surface.first[1]].wrap[k] == 2 else 1) for k, x in enumerate(uv)]
                 c = vtx + paint + 4 * att[11] if paint and form == 5 and 11 in att and surface.painted else None
-                corners.append((model.position(drw, att[9]), (uv[0], 1 - uv[1]), tuple(data[c:c + 3]) if c else None))
+                at = model.position(drw, att[9])
+                if raised: at = (at[0], at[1] + raised, at[2])
+                corners.append((at, (uv[0], 1 - uv[1]), tuple(data[c:c + 3]) if c else None))
             for t in shape["tris"]:
                 if all(corners[v] for v in t): out.append(([corners[v] for v in t], numbers[shape["material"]]))
+        if name in self.choice.get("joints", {}): out[:] = pieces_with(out, self.shelf.disc, name, self.choice["joints"][name])
         return out
 
     def collision(self, name):
@@ -710,6 +725,36 @@ def attribute_of(floor, wall):
         (0x80 if floor in (5, 33) else 0) | (0x100 if floor == 10 else 0) | (0x200 if wall == 1 else 0)
 
 
+def thwomps(data):
+    """Every Thwomp of a galaxy: where it lands, how far up it waits and for how long, its switch and size (Dossun.cpp in Petari)"""
+    out = []
+    for o in data["objects"]:
+        if o["name"] != "Dossun" or not o["scenarios"]: continue
+        m = pool.placement_world(o, data["zone_placements"]); col = lambda k: [m[i][k] / (size([m[j][k] for j in range(3)]) or 1) for i in range(3)]
+        high, wait = (v if v >= 0 else d for v, d in zip(o["args"], (1000, 180))); sw = o.get("switches") or {}
+        out.append({"pos": [round(v * 256) for v in g2p([m[i][3] for i in range(3)])], "up": [round(v * 16384) for v in g2v(col(1))], "front": [round(v * 16384) for v in g2v(col(2))], "height": high, "wait": wait,
+                    "start": switch_key(data["zone_list"].index(o["zone"]), sw["SW_A"]) if "SW_A" in sw else -1, "scale": round(64 * abs(o["world"]["scale"][0])), "missions": scen_mask(o["scenarios"])})
+    return out
+
+
+def riders(level):
+    """Gravity that goes along with a platform: [number of the platform, middle of the gravity as the game has it]. An area names the
+    platform that carries it by its number on the disc, which build() leaves out"""
+    data, at, known, number = level.data, 0, {}, {o["index"]: k for k, (o, _) in enumerate(level.movers)}; rows = []
+    for zone, place in [(level.source.name, -1)] + [(p["zone"], p["index"]) for p in data["zone_placements"]]:       # in the order in which build() numbers them
+        if zone not in data["zone_list"]: continue
+        for _, file, row in level.source.read_zone(zone)["entries"]:
+            known.setdefault((zone, place, file.lower(), row.get("l_id")), []).append(at); at += 1
+    for o in data["objects"]:
+        if o["name"] not in GRAVITY_KINDS or o["name"] == "GlobalWireGravity" or not o["scenarios"]: continue
+        link = next(((file, o["fields"][k]) for k, file in (("MapParts_ID", "mappartsinfo"), ("Obj_ID", "objinfo")) if (o["fields"].get(k) or 0) >= 0 and k in o["fields"]), None)
+        m = pool.placement_world(o, data["zone_placements"]); up = [m[i][1] / (size([m[j][1] for j in range(3)]) or 1) for i in range(3)]
+        far = 500 * abs(o["world"]["scale"][1]) if o["name"] in ("GlobalCubeGravity", "GlobalPlaneGravityInBox") else 0          # the compiler keeps the middle of a box, the disc that of its floor
+        for host in known.get((o["zone"], o["zone_placement"], *link), ()) if link else ():
+            if host in number: rows.append([number[host], [round(v * 256) for v in g2p([m[i][3] + up[i] * far for i in range(3)])]])
+    return rows
+
+
 def build_movers(level, tool, folder, name):
     """Figures and solid triangles of the platforms that move. tables.py puts what this returns into the game's tables"""
     shapes, places, lines, keep = {}, [], [], (level.surfaces, level.drawn, level.models)
@@ -780,8 +825,18 @@ def build_movers(level, tool, folder, name):
                            "up": [0, 0, 16384], "front": [0, 16384, 0], "missions": 255, "name": "machine"})
     level.surfaces, level.drawn, level.models = keep
     print("  moving parts: %d of %d shapes, %d figure triangles at most each, %d solid" % (len(places), len(shapes), 200, sum(len(w["solid"]) for _, w in shapes.values())))
-    with open(os.path.join(folder, name, "movers.json"), "w") as f: json.dump({"shapes": [w for _, w in shapes.values()], "places": places}, f)
+    with open(os.path.join(folder, name, "movers.json"), "w") as f: json.dump({"shapes": [w for _, w in shapes.values()], "places": places, "riders": riders(level), "thwomps": thwomps(level.data)}, f)
     return lines
+
+
+def one_of_each(objects):
+    """The original places the same thing at the same place once per mission. Of two triangles in one place the reduction keeps the first, and with it only the first one's mission"""
+    first = {}
+    for o in objects:
+        key = o["name"], tuple(sorted((o.get("switches") or {}).items())), tuple(round(v, 1) for k in ("pos", "rot", "scale") for v in o["world"][k])
+        if key in first: first[key]["scenarios"] = sorted({*first[key]["scenarios"], *o["scenarios"]})
+        else: first[key] = o
+    return list(first.values())
 
 
 def build(root, out, name, disc):
@@ -957,6 +1012,14 @@ def mario_clips(root, folder, name, disc, clips):
     print("%s: %d animations" % (name, len(lines) - 1)); return lines + ["end"]
 
 
+def pieces_with(triangles, disc, model, joints):
+    """What of a model hangs on these joints"""
+    import hires
+    mesh = hires.Mesh(bosses.Skeleton(hires.Dump(disc), model).model); near = lambda p: tuple(round(v) for v in p)
+    mine = {frozenset(near(mesh.pos[c[0]]) for c in f) for f in mesh.faces if max((w, j) for j, w in mesh.skin[f[0][0]].items())[1] in joints}
+    return [t for t in triangles if frozenset(near(p) for p, _, _ in t[0]) in mine]
+
+
 def build_figures(root, out, disc):
     base, lines, shelf = os.path.join(out, "figures"), [], Figures(disc)
     for name, what in settings()["figures"].items():
@@ -965,9 +1028,12 @@ def build_figures(root, out, disc):
         if "mario" in what: lines += mario_clips(root, folder, name, disc, scenes.mario_clips() if name == "marioscene" else what["clips"]); continue
         if "bolts" in what: lines += bolts(folder, name, disc, what); continue
         shelf.surfaces, shelf.drawn, shelf.models, shelf.choice = [], [], {}, what
-        for tri, s in shelf.model(what["model"]):
+        kept = pieces_with(shelf.model(what["model"]), disc, what["model"], what["joints"]) if "joints" in what else shelf.model(what["model"])
+        for tri, s in kept:
             if s in what.get("without", ()): continue                               # layers that the original adds to the light, which here would only cover the others
-            shelf.drawn.append(([p for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, 0))
+            low, high, zero, *reach = what.get("between", (-1e9, 1e9, 0))            # only what lies between two heights, counted from a third, and comes up to a fourth
+            if not all(low < p[1] < high for p, _, _ in tri) or reach and max(p[1] for p, _, _ in tri) < reach[0]: continue
+            shelf.drawn.append(([(p[0], p[1] - zero, p[2]) for p, _, _ in tri], [uv for _, uv, _ in tri], [c for _, _, c in tri], s, 0))
         if "flame" in what: lay_flame(shelf)
         shelf.bake()
         if "flame" in what:

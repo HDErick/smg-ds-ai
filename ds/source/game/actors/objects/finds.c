@@ -32,20 +32,23 @@ static void swim_shell_think(Actor* a){
         break; }
     case SS_HELD:
         a->up = p->up; a->front = p->front;
-        a->position = v3_add(p->figure.position, v3_add(v3_scale14(p->up, FX(62)), v3_scale14(p->front, FX(95))));
+        if(g_swim.active){ a->up = v3_from_i16(g_swim.body_up); a->front = v3_from_i16(g_swim.body_front); }        // where he swims to, up or down too
+        a->position = v3_add(p->figure.position, v3_add(v3_scale14(p->up, FX(62)), v3_scale14(a->front, FX(95))));
         if(p->action == MA_DAMAGE || p->action == MA_DAMAGE_FALL || p->action == MA_DEATH){ g_shell_held = -1; actor_set_state(a, SS_GONE, -1); }
         else if(a->timer > 15 && g_mario.attack_timer > 0){
             g_shell_held = -1;
-            a->velocity = p->front;
+            a->velocity = a->front;
             audio_play_effect(SFX_SHELL_LAUNCH_WATER, 4);
             actor_set_state(a, SS_SHOT, -1);
         }
         break;
     case SS_SHOT: {
+        v3 goal;
+        if(fin_sought(a->position, &goal)) a->velocity = v3_direction14(v3_add(v3_scale14(a->velocity, R14(0.8f)), v3_scale14(v3_direction14(v3_sub(goal, a->position), a->velocity), R14(0.2f))), a->velocity);
         v3 next = v3_add(a->position, v3_scale14(a->velocity, FX(46)));
         a->front = v3_rotate_axis14(a->front, a->up, DEG(24));
         RayHit hit;
-        bool over = a->timer > 110 || chest_struck(a, next);
+        bool over = a->timer > 110 || chest_struck(a, next) || fin_struck(next) || gunner_struck(next);
         for(int i = 0; i < g_game.actor_count && !over; i++){
             Actor* b = &g_game.actors[i];
             if(!b->active || v3_length_exact(v3_sub(actor_centre(b), next)) > FX(140)) continue;
@@ -154,6 +157,7 @@ static void finds_reset(void){
     g_lumas.found = 0; g_lumas.left = 0; g_shell_held = -1;
     for(int i = 0; i < WRENCHES; i++) g_thrown[i].left = 0;
     for(int i = 0; i < BURSTS; i++) g_bursts[i].left = 0;
+    puffs_reset();
 }
 static void straytico_init(Actor* a, const StageObject* o){ (void)o; actor_set_state(a, 64, ANIM_LOSTLUMA_WAIT); }
 static void straytico_think(Actor* a){

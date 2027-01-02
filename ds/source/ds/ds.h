@@ -9,7 +9,7 @@
 // Reading them directly works (the data abort handler fetches the page and completes the load) but costs a few
 // hundred cycles per load, so anything read in a loop goes through rom_read into RAM first.
 #define ROM_WINDOW 0x08000000u
-#define ROM_WINDOW_SIZE 0x04800000u       // 72 MB: the DS maps nothing up to 0x0E000000, and no memory region (MPU) reaches in there, so every read faults
+#define ROM_WINDOW_SIZE 0x04C00000u       // 76 MB: the DS maps nothing up to 0x0E000000, and no memory region (MPU) reaches in there, so every read faults
 static inline bool rom_is(const void* p) { return (uint32_t)p - ROM_WINDOW < ROM_WINDOW_SIZE; }
 void rom_init(void);
 void rom_cache_grow(uint32_t reserve);
@@ -36,6 +36,7 @@ typedef struct {
     const uint16_t* only;               // the triangles to keep, or NULL for all
     uint16_t only_count;
     uint8_t alpha;                      // 1..30 = see-through, 0 = solid
+    uint8_t faded;                      // 1..30 = see-through with its textures, 0 = solid
     bool cutout;                        // black texels are holes
     bool still;                         // the pose is always the same
 } DsMesh;
@@ -75,16 +76,25 @@ typedef struct {                        // a picture that always faces the camer
     uint16_t width, height;
     uint8_t light[3], dark[3], alpha;   // alpha 0..255
     bool additive;                  // light added to the picture: here its brightness becomes its opacity
+    bool ready;                     // 64 x 64, as the hardware has it (tools/fires.py), in place of RGBA
 } DsFlame;
 void gx_flame(const DsFlame* flame, const int32_t centre[3], int half_x, int half_y);
 void gx_card(const uint8_t* picture, const uint16_t* colours, const int32_t centre[3], int half, int cosine, int sine);     // of tools/cards.py, turned (14 bits), always facing the camera
+// Cloth with such a picture: wide x high points around `middle`, row by row from its upper edge at the pole; light: 0 to 31 for each point
+void gx_cloth(const uint8_t* picture, const uint16_t* colours, const int32_t middle[3], const int16_t (*at)[3], const uint8_t* light, int wide, int high);
 // The energy ball in the middle of the Observatory. look: 0 to 6, as many Grand Stars as it got; it grows with them
 void gx_core(const int32_t centre[3], int look);
+#ifdef SOUND_GAPS
+const char* snd_gaps(void);              // test aid: how often the music had nothing new to play
+#else
+#define snd_gaps() ""
+#endif
 // a ring of water: points in steps of 2 units from its middle, two rows of them make a strip. t: along it, 16 to a dot
 typedef struct { int16_t at[3], s; uint16_t colour; } GxRingPoint;
 enum { GX_RING_WATER, GX_RING_INSIDE, GX_RING_OUTSIDE, GX_RING_FLAG, GX_RING_PLAIN };
 void gx_ring_load(bool there);          // its pictures; before the level's own model
 void gx_ring_begin(const int32_t middle[3]);
+void gx_sea_begin(const int32_t middle[3], const uint8_t* picture, const uint16_t* colours, int opacity);     // of 31. The same with only a picture of the surface (tools/cards.py), for levels without room for the others
 void gx_ring_look(int look);
 void gx_ring_strip(const GxRingPoint* a, const GxRingPoint* b, int count, int t_a, int t_b);
 void gx_ring_end(void);
@@ -93,7 +103,7 @@ void gx_frame_end(void);
 void gx_tune(uint32_t ticks);                                     // time the last frame took: moves the distance of full detail
 void gx_only(const int32_t middle[3], int radius);                  // nothing of the level but what lies that near, all of it in full detail; NULL: everything again
 int gx_reach(void);                                              // and how far objects are drawn, of 256
-void gx_near(int fight);                                         // 1: full detail only close by, for a great fight in the middle of a level; 2: nothing far away
+void gx_near(int fight);                                         // 1: full detail only close by, for a great fight in the middle of a level; 2: nothing far away; 3: a scene, which may be slower
 void gx_vblank(void);                                             // call right after vblank starts
 
 // --- 2D (screen.c) ----------------------------------------------------------------------------------------------------
@@ -123,7 +133,6 @@ void snd_stop(int voice);
 void snd_volume(int voice, int volume);
 void snd_pan(int voice, int pan);                                     // 0 left .. 127 right
 void snd_speed(int voice, int period);                                // and pitch
-void snd_keep(void);                                                  // during long work: goes on in time
 bool snd_playing(int voice);
 void snd_open(int voice, int period, int volume);                     // sound that comes from outside
 int snd_room(int voice);                                              // samples that can be given now

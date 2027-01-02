@@ -53,7 +53,7 @@ def missions_of(o): return sum(1 << m - 1 for m in set(o["scenarios"]))
 
 
 def placed(table, level, name):
-    """Every object of that name: place, up, front, its first number (how far a Thwomp falls), missions"""
+    """Every object of that name: place, up, front, its first number (an ice block's height), missions"""
     out = ["static const PlacedBlock %s[] = {" % table]
     for o in level.data["objects"]:
         if o["name"] != name: continue
@@ -140,7 +140,7 @@ def main():
     lines.append("typedef struct { int32_t pos[3]; int16_t up[3], front[3], height; uint8_t missions; } PlacedBlock;")
     lines += placed("ice_blocks", converter.Level(DISC, GALAXY, converter.kinds(ROOT), {}), BLOCK)
     beach = converter.Level(DISC, "HeavenlyBeachGalaxy", converter.kinds(ROOT), {})
-    lines += placed("beach_thwomps", beach, "Dossun") + beach_stones(beach) + rolling_blocks(beach)
+    lines += beach_stones(beach) + rolling_blocks(beach)
     path = os.path.join(OUT, "gen", "comets_gen.h"); os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", newline="\n") as f: f.write("\n".join(lines) + "\n")
     print("race: %d frames" % len(run))

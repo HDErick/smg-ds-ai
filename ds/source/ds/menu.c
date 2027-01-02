@@ -700,7 +700,7 @@ int menu_run(void) {
 #endif
 #ifdef MENU_STATS
         static u32 worst[2]; static int most[2], points[2]; if (took > worst[screen]) worst[screen] = took; if (polygons > most[screen]) most[screen] = polygons; if (corners > points[screen]) points[screen] = corners;
-        if (frame > MENU_STATS) { struct mallinfo i = mallinfo(); ds_die("worst %lu, %lu us\npolygons %d, %d\ncorners %d, %d\nframe %d, heap %d KB\nsound late %lu, at %lu\nvoices %d%d%d%d%d%d", timerTicks2usec(worst[0]), timerTicks2usec(worst[1]), most[0], most[1], points[0], points[1], frame, i.uordblks >> 10, g_snd_late, snd_place(0), snd_playing(0), snd_playing(1), snd_playing(2), snd_playing(3), snd_playing(4), snd_playing(5)); }
+        if (frame > MENU_STATS) { struct mallinfo i = mallinfo(); ds_die("worst %lu, %lu us\npolygons %d, %d\ncorners %d, %d\nframe %d, heap %d KB\nsound late %lu, at %lu\nvoices %d%d%d%d%d%d\n%s", timerTicks2usec(worst[0]), timerTicks2usec(worst[1]), most[0], most[1], points[0], points[1], frame, i.uordblks >> 10, g_snd_late, snd_place(0), snd_playing(0), snd_playing(1), snd_playing(2), snd_playing(3), snd_playing(4), snd_playing(5), snd_gaps()); }
 #endif
         screen ^= 1;
     }

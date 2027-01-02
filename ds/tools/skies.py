@@ -7,6 +7,8 @@ sys.path.insert(0, HERE)
 WIDE, HIGH, FACE = 512, 256, 384
 OLD = {"observatory": "AstroGalaxy", "honeyhive": "HoneyBeeKingdomGalaxy", "goodegg": "EggStarGalaxy", "beachbowl": "HeavenlyBeachGalaxy", "freezeflame": "IceVolcanoGalaxy",
        "buoybase": "OceanFloaterLandGalaxy", "deepdark": "OceanPhantomCaveGalaxy", "gustygarden": "CosmosGardenGalaxy"}      # the levels that the engine brought along
+INSIDE = {"galaxyreactor_sun": "KoopaVS3HoleSunInsidePlanet"}      # a place in a level with a sky of its own: the last planet lies inside a sun
+POLE = math.radians(48.2)      # that one has holes straight above and below: its picture lies on its side, one pole so far to the right of forwards, where it is whole
 SKIES = re.compile(r"Sky$|SkyA$|^VR"); AIRS = re.compile(r"Air$")
 
 
@@ -34,6 +36,7 @@ def around(name):
         lat = math.pi * (0.5 - (y + 0.5) / HIGH); c, s = math.cos(lat), math.sin(lat); row = []
         for x in range(WIDE):
             lon = 2 * math.pi * ((x + 0.5) / WIDE - 0.5); v = (-c * math.sin(lon), s, c * math.cos(lon))
+            if name in INSIDE.values(): v = (-v[0] * math.cos(POLE) - v[1] * math.sin(POLE), v[2], -v[0] * math.sin(POLE) + v[1] * math.cos(POLE))
             r, u, d = max(FACES, key=lambda a: sum(p * q for p, q in zip(a[2], v))); z = sum(p * q for p, q in zip(d, v)); n = FACES.index((r, u, d))
             px = min(FACE - 1.001, max(0, f + f * sum(p * q for p, q in zip(r, v)) / z - 0.5)); py = min(FACE - 1.001, max(0, f + f * sum(p * q for p, q in zip(u, v)) / z - 0.5))
             ix, iy = int(px), int(py); a, b = px - ix, py - iy; at = 3 * (iy * FACE + ix); q = faces[n]; ex = 3; ey = 3 * FACE
@@ -87,9 +90,10 @@ if __name__ == "__main__":
     sys.argv = [args[0], args[1], os.path.join(folder, "none"), "none"]; import galaxy as G                       # noqa: E402  (it reads the arguments)
     dump = G.Shelf(disc).dump; sys.argv = args; levels = {**OLD, **{k: v["galaxy"] for k, v in G.settings()["levels"].items()}}
     has = {level: sky_of(dump, G.Galaxy(dump, galaxy)) for level, galaxy in levels.items()}
-    wanted = sorted({s for s in has.values() if s})
+    has.update(INSIDE); wanted = sorted({s for s in has.values() if s})
     if os.environ.get("ONLY"): wanted = [w for w in wanted if w in os.environ["ONLY"].split()]
     with multiprocessing.Pool(int(os.environ.get("JOBS", 4))) as pool:
         for line in pool.imap_unordered(sky, wanted): print(line)
     with open(os.path.join(folder, "skies.h"), "w") as f:
-        f.write("// Made by tools/skies.py: which sky each level has\n#define SKIES %s\n" % " ".join('{"%s", "%s"},' % (k, v.lower()) for k, v in has.items() if v))
+        f.write("// Made by tools/skies.py: which sky each level has\n#define SKIES %s\n" % " ".join('{"%s", "%s"%s},' % (k, v.lower(), ", 1" * (k in INSIDE)) for k, v in has.items() if v))
+        f.write("#define SKY_LIES %.5ff, %.5ff\n" % (math.cos(POLE), math.sin(POLE)))

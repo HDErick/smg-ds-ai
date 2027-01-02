@@ -8,12 +8,12 @@ ALWAYS = "mario", "mariobee", "ghostmario", "pipe"
 LUIGI = "luigi", "luigibee", "ghostluigi"       # in the place of the first three
 # the models of their own that levels load, one at a time: models[] in source/game/world/stage.c, by the objects of the level
 LOCAL = {"observatory": ["rosetta"], "goodegg": ["dinopackun", "otaking"], "honeyhive": ["stinkbugparent", "bossstinkbug"], "honeyhive_tower": ["stinkbugparent", "bossstinkbug"],
-         "freezeflame": ["icemerameraking"], "gustygarden": ["dodoryu"], "deepdark": ["bosskameck"], "lavareactor": ["otaking", "otakinglv2"],
+         "freezeflame": ["icemerameraking"], "gustygarden": ["dodoryu"], "deepdark": ["kamella"], "spacejunk": ["kamella", "tarantox"], "lavareactor": ["otaking", "otakinglv2"],
          "starreactor": ["bowser"], "darkmatter": ["bowser"], "galaxyreactor": ["bowser"], "meltymolten": ["dinopackun"], "airshiparmada": ["bowserjr"], "loopdeeloop": ["surfray"], "loopdeeswoop": ["surfray"],
-         "ghostly": ["marioboo"], "sandspiral": ["marioboo"], "boneyard": ["marioboo"], "toytime": ["mariospring"], "matter": ["mariospring"]}      # Luigi's are as large
+         "bonefin": ["kingfin"], "ghostly": ["marioboo"], "sandspiral": ["marioboo"], "boneyard": ["marioboo"], "toytime": ["mariospring"], "matter": ["mariospring"]}      # Luigi's are as large
 RINGS, RING_TEXELS = ("loopdeeloop", "loopdeeswoop"), 0x7000      # levels with rings of water, and their pictures, right below the energy ball's
 SHARED_MOST = 0x12800                           # texels of the models that are always there
-LOCAL_MOST = {None: 0, "rosetta": 0xA000, "bowser": 0xF000, "bowserjr": 0xC000}      # others: 0x6000
+LOCAL_MOST = {None: 0, "rosetta": 0xA000, "bowser": 0xF000, "bowserjr": 0xC000, "kingfin": 0x9000}      # others: 0x6000
 
 
 def local_most(name): return max([LOCAL_MOST.get(m, 0x6000) for m in LOCAL.get(name, [None])]) + RING_TEXELS * (name in RINGS)
